@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Button, ConfirmDialog, Icon, SplitButton, Tabs } from '@/ui';
+import { Button, ConfirmDialog, Icon, Popover, SplitButton, Tabs } from '@/ui';
 import { useToast } from '@/components/Toast';
 import { TASK_TABS, TAB_LABELS, canAssignDriver, statusLabel } from '@/domain/status';
 import type { TaskStatus } from '@/domain/status';
@@ -32,6 +32,7 @@ import { ViewTaskModal } from './components/ViewTaskModal';
 import { DriverLocationModal } from './components/DriverLocationModal';
 import { TableSettingsModal } from './components/TableSettingsModal';
 import { SearchPanel } from './components/SearchPanel';
+import { ImportDialog } from './import/ImportDialog';
 import { QuickQuoteModal } from '@/features/quotes/QuickQuoteModal';
 import type { QuoteHandoff } from '@/features/quotes/quoteDraft';
 
@@ -80,6 +81,9 @@ export function TasksPage() {
   const [trackId, setTrackId] = useState<string | null>(null);
   const [statusId, setStatusId] = useState<string | null>(null);
   const [showNewTask, setShowNewTask] = useState(false);
+  // The split button's arrow menu, and the Excel import it opens.
+  const [newMenuOpen, setNewMenuOpen] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   const [showTableSettings, setShowTableSettings] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
   const [assignTaskId, setAssignTaskId] = useState<string | null>(null); // null = bulk
@@ -330,9 +334,47 @@ export function TasksPage() {
             <Button variant="utility" leadingIcon={<Icon name="note" size={15} />} onClick={openQuickQuote}>
               Quick quote
             </Button>
-            <SplitButton onMain={() => setShowNewTask((s) => !s)} onToggle={() => setShowNewTask((s) => !s)} leadingPlus>
-              New consignment
-            </SplitButton>
+            <Popover
+              open={newMenuOpen}
+              onClose={() => setNewMenuOpen(false)}
+              align="right"
+              width={200}
+              trigger={
+                <SplitButton
+                  onMain={() => {
+                    setNewMenuOpen(false);
+                    setShowNewTask((s) => !s);
+                  }}
+                  onToggle={() => setNewMenuOpen((o) => !o)}
+                  leadingPlus
+                >
+                  New consignment
+                </SplitButton>
+              }
+            >
+              <div className="py-1">
+                <button
+                  type="button"
+                  className="flex w-full items-center px-3 py-2 text-left text-[13px] text-foreground transition-colors hover:bg-accent"
+                  onClick={() => {
+                    setNewMenuOpen(false);
+                    setShowNewTask(true);
+                  }}
+                >
+                  New consignment
+                </button>
+                <button
+                  type="button"
+                  className="flex w-full items-center px-3 py-2 text-left text-[13px] text-foreground transition-colors hover:bg-accent"
+                  onClick={() => {
+                    setNewMenuOpen(false);
+                    setShowImport(true);
+                  }}
+                >
+                  Import from Excel
+                </button>
+              </div>
+            </Popover>
           </div>
         )}
       </div>
@@ -370,6 +412,7 @@ export function TasksPage() {
       )}
 
       {/* Modals & popovers */}
+      {showImport && <ImportDialog onClose={() => setShowImport(false)} />}
       <DriverAssignPopover
         open={assignOpen}
         onClose={() => setAssignOpen(false)}

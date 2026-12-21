@@ -79,6 +79,7 @@ describe('defaultBox', () => {
     expect(sig).toMatchObject({ leg: 'DELIVERY', field: 'SIGNATURE', page: 1, w: 0.3, h: 0.06 });
     expect(defaultBox('NAME', 'PICKUP', 0)).toMatchObject({ w: 0.25, h: 0.03 });
     expect(defaultBox('DATE', 'PICKUP', 0)).toMatchObject({ w: 0.25, h: 0.03 });
+    expect(defaultBox('TIME', 'PICKUP', 0)).toMatchObject({ w: 0.15, h: 0.03 });
   });
 
   it('lands near the top-left and stays on the page', () => {
@@ -104,7 +105,7 @@ describe('roundFields', () => {
 describe('summarizeFields', () => {
   const f = (leg: SignatureField['leg'], field: SignatureField['field']) => ({ leg, field });
 
-  it('groups by leg, in signature/name/date order, counting repeats', () => {
+  it('groups by leg, in signature/name/date/time order, counting repeats', () => {
     expect(
       summarizeFields([
         f('DELIVERY', 'DATE'),
@@ -114,8 +115,9 @@ describe('summarizeFields', () => {
         f('DELIVERY', 'NAME'),
         f('PICKUP', 'DATE'),
         f('DELIVERY', 'SIGNATURE'),
+        f('PICKUP', 'TIME'),
       ]),
-    ).toBe('Pickup: signature, name, date · Delivery: signature ×2, name, date');
+    ).toBe('Pickup: signature, name, date, time · Delivery: signature ×2, name, date');
   });
 
   it('leaves out an empty leg and returns empty for nothing', () => {
