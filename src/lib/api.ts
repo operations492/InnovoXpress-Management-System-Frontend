@@ -884,6 +884,13 @@ export interface BulkAssignResultDto {
   counts: { requested: number; assigned: number; failed: number };
 }
 
+/** Excel import, reported per row (`index` is the row's position in the request) — no rollback. */
+export interface ImportConsignmentsResultDto {
+  created: Array<{ index: number; id: string; orderNo: string }>;
+  failed: Array<{ index: number; code: string; message: string }>;
+  counts: { requested: number; created: number; failed: number };
+}
+
 /** Bulk unassign, reported per order like bulk assign — no rollback. */
 export interface BulkUnassignResultDto {
   unassigned: string[];
@@ -1280,6 +1287,10 @@ export const api = {
   getConsignment: (id: string) => get<ConsignmentDto>(`/api/consignments/${id}`),
 
   createConsignment: (payload: unknown) => post<ConsignmentDto>('/api/consignments', payload),
+
+  /** Bulk create from an Excel sheet; each row is a create payload, partial success. */
+  importConsignments: (rows: unknown[]) =>
+    post<ImportConsignmentsResultDto>('/api/consignments/import', { rows }),
 
   updateConsignment: (id: string, payload: unknown) =>
     put<ConsignmentDto>(`/api/consignments/${id}`, payload),

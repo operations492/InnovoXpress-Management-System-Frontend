@@ -174,6 +174,44 @@ export async function searchAddresses(
   return (body.results ?? []).flatMap(toSuggestion);
 }
 
+const GEOCODE = 'https://api.tomtom.com/search/2/geocode';
+
+/** A lookup refused by TomTom; `status` 429 means "slow down", so callers can back off and retry. */
+export class GeocodeHttpError extends Error {
+  readonly status: number;
+  constructor(status: number) {
+    super(`Address lookup failed (${status})`);
+    this.status = status;
+  }
+}
+
+/**
+ * One full address → its best match, for the Excel import. Uses TomTom's
+ * address-only `geocode` endpoint rather than the fuzzy, typeahead `search`
+ * above: on a real 36-stop manifest `search` pinned several stops to the
+ * middle of the street, `geocode` found 35 of 36 to the building. Null when
+ * nothing matches. The free tier rate-limits bursts (429 at 4 in parallel),
+ * so callers send these one at a time.
+ */
+export async function geocodeAddress(
+  query: string,
+  signal?: AbortSignal,
+): Promise<AddressSuggestion | null> {
+  const q = query.trim();
+  if (q.length < MIN_QUERY) return null;
+  if (!KEY) throw new Error('Address lookup is not configured (VITE_TOMTOM_KEY is missing)');
+
+  const url =
+    `${GEOCODE}/${encodeURIComponent(q)}.json` +
+    `?key=${KEY}&countrySet=${COUNTRY_SET}&limit=1&language=${LANGUAGE}`;
+
+  const res = await fetch(url, { signal });
+  if (!res.ok) throw new GeocodeHttpError(res.status);
+
+  const body = (await res.json()) as { results?: TomTomResult[] };
+  return (body.results ?? []).flatMap(toSuggestion)[0] ?? null;
+}
+
 /**
  * Coordinates → address. Used when the operator drops a pin or hits
  * "use my current location", so the structured fields can be filled from the
