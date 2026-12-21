@@ -1,5 +1,5 @@
 /**
- * Signature spots — where the receiver signs, prints their name and dates a
+ * Signature spots — where the receiver signs, prints their name, dates and times a
  * client's document. Framework-free so the geometry can be unit-tested.
  *
  * Every box is stored as fractions (0..1) of its page, measured from the
@@ -7,7 +7,11 @@
  */
 
 export type SignatureLeg = 'PICKUP' | 'DELIVERY';
-export type SignatureFieldKind = 'SIGNATURE' | 'NAME' | 'DATE';
+/**
+ * DATE and TIME are separate boxes: customer paperwork (Purolator's) has
+ * separate date and time spaces. Our own docket prints them together.
+ */
+export type SignatureFieldKind = 'SIGNATURE' | 'NAME' | 'DATE' | 'TIME';
 
 export interface SignatureField {
   leg: SignatureLeg;
@@ -31,10 +35,16 @@ export interface Box {
 export const MIN_BOX = 0.01;
 
 export const LEGS: readonly SignatureLeg[] = ['PICKUP', 'DELIVERY'];
-export const FIELD_KINDS: readonly SignatureFieldKind[] = ['SIGNATURE', 'NAME', 'DATE'];
+export const FIELD_KINDS: readonly SignatureFieldKind[] = ['SIGNATURE', 'NAME', 'DATE', 'TIME'];
 
 export const LEG_LABEL: Record<SignatureLeg, string> = { PICKUP: 'Pickup', DELIVERY: 'Delivery' };
-export const FIELD_LABEL: Record<SignatureFieldKind, string> = { SIGNATURE: 'Signature', NAME: 'Name', DATE: 'Date' };
+/** DATE prints "Dec 12, 2026", TIME "2:05 PM" — both on the business clock. */
+export const FIELD_LABEL: Record<SignatureFieldKind, string> = {
+  SIGNATURE: 'Signature',
+  NAME: 'Name',
+  DATE: 'Date',
+  TIME: 'Time',
+};
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const finite = (v: number, fallback: number) => (Number.isFinite(v) ? v : fallback);
@@ -68,10 +78,16 @@ const DEFAULT_SIZE: Record<SignatureFieldKind, { w: number; h: number }> = {
   SIGNATURE: { w: 0.3, h: 0.06 },
   NAME: { w: 0.25, h: 0.03 },
   DATE: { w: 0.25, h: 0.03 },
+  TIME: { w: 0.15, h: 0.03 },
 };
 
 /** Vertical stagger per kind so a fresh signature/name/date set doesn't pile up on one spot. */
-const KIND_OFFSET: Record<SignatureFieldKind, number> = { SIGNATURE: 0, NAME: 0.07, DATE: 0.11 };
+const KIND_OFFSET: Record<SignatureFieldKind, number> = {
+  SIGNATURE: 0,
+  NAME: 0.07,
+  DATE: 0.11,
+  TIME: 0.15,
+};
 
 /**
  * A new box near the top-left of the page. `topFrac` lets the caller drop it
@@ -103,7 +119,7 @@ export function roundFields(fields: readonly SignatureField[]): SignatureField[]
 }
 
 /**
- * "Pickup: signature, name, date · Delivery: signature ×2, name, date".
+ * "Pickup: signature, name, date, time · Delivery: signature ×2, name, date".
  * Legs with no spots are left out; no spots at all gives ''.
  */
 export function summarizeFields(fields: readonly Pick<SignatureField, 'leg' | 'field'>[]): string {
