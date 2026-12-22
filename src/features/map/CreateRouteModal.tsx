@@ -24,8 +24,11 @@ const EMPTY: AddressValue = { line1: '', province: '', city: '', postcode: '', l
 const PICKUP_MATCH_M = 200;
 /** Drops closer than this are one stop — the same building, give or take the pin. */
 const STOP_MERGE_M = 15;
-/** Google Routes moves at most 25 intermediate stops. */
-const ROUTE_MAX_STOPS = 25;
+/**
+ * Mirrors the backend's ROUTE_MAX_STOPS: Google Route Optimization orders up to 100 stops.
+ * (A backend without it configured still caps at 25 and answers with its own 400.)
+ */
+const ROUTE_MAX_STOPS = 100;
 
 const pinned = (a: AddressValue) => a.lat !== null && a.lng !== null;
 
