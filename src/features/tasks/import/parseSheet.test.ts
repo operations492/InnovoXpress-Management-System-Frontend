@@ -13,13 +13,17 @@ import {
   extractRows,
   findHeaderRow,
   geocodeQuery,
+  matchServiceLevel,
   provinceCode,
+  unreadTimeColumns,
   validateRow,
   type FileDefaults,
   type Grid,
   type ImportRow,
+  type Mapping,
   type Pin,
 } from './parseSheet';
+import { resolveRowTimes, type ImportInstants } from './importTimes';
 
 // A client manifest as it really arrives: title rows, a spacer, the header, data, a spacer, a total.
 const BHAS: Grid = [
@@ -58,11 +62,18 @@ const DEFAULTS: FileDefaults = {
     lat: 43.72,
     lng: -79.73,
   },
+  serviceLevelId: 'sl-1',
+  serviceLevels: [
+    { id: 'sl-1', name: 'Standard' },
+    { id: 'sl-2', name: '5 Ton Truck' },
+  ],
+};
+
+const TIMES: ImportInstants = {
   pickupAfter: '2026-12-18T13:00:00.000Z',
   pickupBefore: '2026-12-18T15:00:00.000Z',
   deliverAfter: '2026-12-18T15:00:00.000Z',
   deliverBefore: '2026-12-18T23:00:00.000Z',
-  serviceLevelId: 'sl-1',
 };
 
 const row = (values: ImportRow['values'], sourceRow = 2): ImportRow => ({ sourceRow, values });
@@ -96,6 +107,44 @@ describe('importFields', () => {
     expect(fieldForHeader('Stop')).toBeNull();
   });
 
+  it('knows the usual names for the company number, the times and the service level', () => {
+    for (const h of [
+      'Consignment No',
+      'Consignment Number',
+      'Waybill',
+      'Waybill #',
+      'Air Waybill',
+      'AWB',
+      'AWB No.',
+      'PO Number',
+      'P.O. #',
+      'Purchase Order',
+    ]) {
+      expect(fieldForHeader(h)).toBe('externalId');
+    }
+    for (const h of ['Deliver by', 'Due by']) expect(fieldForHeader(h)).toBe('deliverBefore');
+    expect(fieldForHeader('Ready time')).toBe('pickupAfter');
+    for (const h of ['Service', 'Service type']) expect(fieldForHeader(h)).toBe('serviceLevel');
+    // "Deliver to" is a person, and a date column is never matched by itself.
+    expect(fieldForHeader('Deliver to')).toBe('receiverName');
+    expect(fieldForHeader('Due date')).toBeNull();
+  });
+
+  it('leaves alone a name that is as often a place or a person as a time', () => {
+    for (const h of [
+      'Pickup from',
+      'Pickup to',
+      'Collect from',
+      'Deliver from',
+      'Delivery from',
+      'Pickup by',
+      'Collect by',
+      'Delivery by',
+    ]) {
+      expect(fieldForHeader(h)).toBeNull();
+    }
+  });
+
   it('only receiver name and address are required', () => {
     expect(IMPORT_FIELDS.filter((f) => f.required).map((f) => f.key)).toEqual([
       'receiverName',
@@ -104,12 +153,12 @@ describe('importFields', () => {
   });
 
   it('the template headers auto-match one field each', () => {
-    expect(TEMPLATE_HEADERS).toHaveLength(12);
-    expect(TEMPLATE_EXAMPLE_ROW).toHaveLength(12);
+    expect(TEMPLATE_HEADERS).toHaveLength(17);
+    expect(TEMPLATE_EXAMPLE_ROW).toHaveLength(17);
     expect(TEMPLATE_HEADERS).not.toContain('Item reference');
     const m = autoMatch(TEMPLATE_HEADERS);
     expect(m).not.toContain(null);
-    expect(new Set(m).size).toBe(12);
+    expect(new Set(m).size).toBe(17);
   });
 });
 
@@ -153,7 +202,7 @@ describe('a BHAS-shaped manifest', () => {
 
   it('builds the strict create body with no empty strings', () => {
     const pin: Pin = { line1: '300 Lakeshore Rd E', city: 'Mississauga', province: 'ON', postcode: 'L5G 1H3', lat: 43.55, lng: -79.58 };
-    const p = buildPayload(rows[2]!, DEFAULTS, pin);
+    const p = buildPayload(rows[2]!, DEFAULTS, pin, TIMES);
 
     expect(Object.keys(p).sort()).toEqual(
       [
@@ -170,8 +219,8 @@ describe('a BHAS-shaped manifest', () => {
     );
     expect(p.clientId).toBe('client-1');
     expect(p.serviceLevelId).toBe('sl-1');
-    expect(p.pickupAfter).toBe(DEFAULTS.pickupAfter);
-    expect(p.deliverBefore).toBe(DEFAULTS.deliverBefore);
+    expect(p.pickupAfter).toBe(TIMES.pickupAfter);
+    expect(p.deliverBefore).toBe(TIMES.deliverBefore);
 
     expect(p.sender).toEqual({
       name: 'BHAS',
@@ -197,7 +246,7 @@ describe('a BHAS-shaped manifest', () => {
 
   it('keeps the sheet’s address text over the pin’s', () => {
     const pin: Pin = { line1: '12 Main Street', city: 'Brampton', lat: 43.7, lng: -79.7 };
-    const p = buildPayload(rows[0]!, DEFAULTS, pin);
+    const p = buildPayload(rows[0]!, DEFAULTS, pin, TIMES);
     expect(p.receiver.line1).toBe('Unit 4 - 12 Main St');
     expect(p.receiver.notes).toBe('Ring bell');
     expect(p.items[0]).toEqual({ description: 'Package', qty: 2 });
@@ -238,6 +287,11 @@ describe('autoMatch', () => {
   it('uses each field once; the first column wins', () => {
     expect(autoMatch(['Name', 'Recipient', 'Address'])).toEqual(['receiverName', null, 'address']);
   });
+
+  it('a name learned later never takes a field from one that matched before', () => {
+    expect(autoMatch(['Name', 'PO Number', 'Order No'])).toEqual(['receiverName', null, 'externalId']);
+    expect(autoMatch(['Name', 'PO Number', 'Address'])).toEqual(['receiverName', 'externalId', 'address']);
+  });
 });
 
 describe('findHeaderRow', () => {
@@ -248,6 +302,30 @@ describe('findHeaderRow', () => {
     expect(findHeaderRow(deep)).toBe(-1);
     expect(findHeaderRow(deep, 25)).toBe(20);
   });
+
+  it('prefers a row that names the receiver or the address to one that names more, but neither', () => {
+    const twoLines: Grid = [
+      ['Recipient', 'Address', 'City', 'PICKUP', '', 'DELIVERY', ''],
+      ['', '', '', 'Ready time', 'Pickup before', 'Deliver after', 'Deliver by'],
+      ['Ann', '1 Main St', 'Toronto', '9:00', '11:00', '11:00', '15:00'],
+    ];
+    expect(findHeaderRow(twoLines)).toBe(0);
+    const summaryBelow: Grid = [
+      ['Recipient', 'Street', 'City'],
+      ['Ann', '1 Main St', 'Toronto'],
+      [''],
+      ['Item', 'Qty', 'Weight', 'Reference'],
+      ['Box', '3', '10', 'R1'],
+    ];
+    expect(findHeaderRow(summaryBelow)).toBe(0);
+    // Between two that both name one, the fuller row; and the order of the rows does not matter.
+    expect(findHeaderRow([['Contact name:', 'Bob', 'Phone:', '905'], ['Name', 'Address', 'City']])).toBe(1);
+    expect(findHeaderRow([['Service:', 'Express', 'PO:', '1', 'Weight:', '2', 'Qty:', '3'], ['Name', 'Address']])).toBe(1);
+  });
+
+  it('is not taken in by a details line above the table', () => {
+    expect(findHeaderRow([['Service:', 'Express', 'PO Number:', '4512'], [''], ['Name', 'Address', 'City']])).toBe(2);
+  });
 });
 
 describe('buildPayload', () => {
@@ -256,6 +334,7 @@ describe('buildPayload', () => {
       row({ receiverName: 'Jane Doe', address: '12 Main St', externalId: 'PO-1', weightLb: '2.5 lb', itemReference: 'SKU-9' }),
       { ...DEFAULTS, serviceLevelId: null, pickup: { ...DEFAULTS.pickup, name: 'BHAS Warehouse' } },
       { line1: '12 Main St', city: 'Brampton', province: 'ON', postcode: '', lat: 1, lng: 2 },
+      TIMES,
     );
     expect(p.clientReference).toBe('PO-1');
     expect('serviceLevelId' in p).toBe(false);
@@ -266,8 +345,15 @@ describe('buildPayload', () => {
   });
 
   it('sends no coordinate without a pin', () => {
-    const p = buildPayload(row({ receiverName: 'A', address: '1 Road', city: 'Toronto' }), DEFAULTS, null);
+    const p = buildPayload(row({ receiverName: 'A', address: '1 Road', city: 'Toronto' }), DEFAULTS, null, TIMES);
     expect(p.receiver).toEqual({ name: 'A', line1: '1 Road', city: 'Toronto' });
+  });
+
+  it('takes the service level from the row, else the one picked for the file', () => {
+    const base = { receiverName: 'A', address: '1 Road', city: 'Toronto' };
+    expect(buildPayload(row({ ...base, serviceLevel: '5 ton  TRUCK' }), DEFAULTS, null, TIMES).serviceLevelId).toBe('sl-2');
+    expect(buildPayload(row(base), DEFAULTS, null, TIMES).serviceLevelId).toBe('sl-1');
+    expect(() => buildPayload(row({ ...base, serviceLevel: 'Rocket' }), DEFAULTS, null, TIMES)).toThrow('Rocket');
   });
 });
 
@@ -289,12 +375,117 @@ describe('validateRow', () => {
     expect(validateRow(row({ ...base, email: 'jane@example.com' }))).toEqual([]);
   });
 
+  it('stops an External ID that Excel has cut short', () => {
+    const base = { receiverName: 'A', address: '1 Road', city: 'Toronto' };
+    for (const externalId of ['7.02321E+15', '7E+15', '7.94612e+11']) {
+      expect(validateRow(row({ ...base, externalId }))).toEqual([
+        `External ID was cut short by Excel (got "${externalId}"). Format that column as Text in Excel and enter the numbers again`,
+      ]);
+    }
+    for (const externalId of ['702321003941460', 'E+15', 'PO-7E15', '7E15']) {
+      expect(validateRow(row({ ...base, externalId }))).toEqual([]);
+    }
+  });
+
   it('only calls a city missing once the lookup has answered', () => {
     const r = row({ receiverName: 'A', address: '1 Road' });
     expect(validateRow(r)).toEqual([]);
     expect(validateRow(r, null)).toEqual(['City is missing']);
     expect(validateRow(r, { lat: 1, lng: 2 })).toEqual(['City is missing']);
     expect(validateRow(r, { city: 'Toronto', lat: 1, lng: 2 })).toEqual([]);
+  });
+});
+
+describe('service levels', () => {
+  const levels = [
+    { id: 'a', name: '5 Ton Truck' },
+    { id: 'b', name: 'Expedite' },
+    { id: 'c', name: 'EXPEDITE' },
+  ];
+
+  it('ignores capitals and spaces, and never guesses between two alike', () => {
+    expect(matchServiceLevel(' 5ton truck ', levels)?.id).toBe('a');
+    expect(matchServiceLevel('EXPEDITE', levels)?.id).toBe('c');
+    expect(matchServiceLevel('expedite', levels)).toBeNull();
+  });
+
+  it('an unknown one stops the row', () => {
+    const r = row({ receiverName: 'A', address: '1 Road', city: 'Toronto', serviceLevel: '6 Ton' });
+    expect(validateRow(r, undefined, levels)).toEqual([
+      "Service level \"6 Ton\" doesn't match one in the system. If that column is something else, set it to Don't import",
+    ]);
+  });
+});
+
+describe('exact cells', () => {
+  it('an error stops the row in the level and time columns, and is nothing anywhere else', () => {
+    const grid: Grid = [['Name', 'Address', 'City', 'Phone', 'Service', 'Deliver by'], ['A', '1 Road', 'Toronto', '', '', '']];
+    const exact: Grid = [[], ['', '', '', '#N/A', '#N/A', '#VALUE!']];
+    const [r] = extractRows(grid, 0, autoMatch(grid[0]!), exact);
+    expect(r!.values).toEqual({
+      receiverName: 'A',
+      address: '1 Road',
+      city: 'Toronto',
+      serviceLevel: '#N/A',
+      deliverBefore: '#VALUE!',
+    });
+    expect(validateRow(r!, undefined, DEFAULTS.serviceLevels)).toHaveLength(1);
+    expect(resolveRowTimes(r!.values, '2026-12-18').problems).toHaveLength(1);
+  });
+
+  it('an error in the External ID stops the row, and two of them are not one ID used twice', () => {
+    const grid: Grid = [
+      ['Name', 'Address', 'City', 'Waybill'],
+      ['A', '1 Road', 'Toronto', ''],
+      ['B', '2 Road', 'Toronto', ''],
+      ['C', '3 Road', 'Toronto', '#1042'],
+      ['D', '4 Road', 'Toronto', '12/11/26'],
+      ['E', '5 Road', 'Toronto', '#REF!'],
+    ];
+    const exact: Grid = [[], ['', '', '', '#N/A'], ['', '', '', '#N/A'], [], ['', '', '', '2026-12-11 00:00'], []];
+    const rows = extractRows(grid, 0, autoMatch(grid[0]!), exact);
+    // Only the error is taken: a number is what the cell shows, whatever Excel keeps behind it.
+    expect(rows.map((r) => r.values.externalId)).toEqual(['#N/A', '#N/A', '#1042', '12/11/26', '#REF!']);
+    expect(rows.map((r) => validateRow(r).length)).toEqual([1, 1, 0, 0, 1]);
+    expect(validateRow(rows[0]!)).toEqual([
+      'External ID can\'t be read (got "#N/A"). Correct that cell in Excel, or leave it empty',
+    ]);
+    expect(duplicateExternalIds(rows).size).toBe(0);
+  });
+
+  it('feed the time columns only', () => {
+    const grid: Grid = [['Name', 'Deliver by', 'Notes'], ['A', '12/11/26', '12/11/26'], ['B', '11:00', '']];
+    const exact: Grid = [['', '', ''], ['', '2026-12-11 00:00', '2026-12-11 00:00'], ['', '', '']];
+    const rows = extractRows(grid, 0, autoMatch(grid[0]!), exact);
+    expect(rows.map((r) => r.values)).toEqual([
+      { receiverName: 'A', deliverBefore: '2026-12-11 00:00', notes: '12/11/26' },
+      { receiverName: 'B', deliverBefore: '11:00' },
+    ]);
+  });
+});
+
+describe('unreadTimeColumns', () => {
+  /** `times` are the row's cells under the columns after City. */
+  const unread = (headers: string[], times: string[], change: (m: Mapping) => Mapping = (m) => m) => {
+    const grid: Grid = [['Name', 'Address', 'City', ...headers], ['A', '1 Road', 'Toronto', ...times]];
+    return unreadTimeColumns({ grid, exact: [] }, 0, change(autoMatch(grid[0]!)));
+  };
+
+  it('names the half of a deadline that no column reads', () => {
+    expect(unread(['Due by', 'Due time'], ['2026-12-26', '11:00'])).toEqual(['Due time']);
+    expect(unread(['Delivery Date', 'Deliver by'], ['2026-12-26', '11:00'])).toEqual(['Delivery Date']);
+    expect(unread(['DUE_DATE (m/d/y)', 'Ready time'], ['2026-12-26', '11:00'])).toEqual(['DUE_DATE (m/d/y)']);
+  });
+
+  it('says nothing when nothing is lost', () => {
+    // Every time carries its own date.
+    expect(unread(['Order date', 'Deliver by'], ['2026-12-20', '2026-12-26 11:00'])).toEqual([]);
+    // No times are read at all, as before the import knew any.
+    expect(unread(['Delivery date'], ['2026-12-26'])).toEqual([]);
+    expect(unread(['Updated by', 'Validated', 'Deliver by'], ['Bob', 'yes', '11:00'])).toEqual([]);
+    // The date column was matched by hand.
+    const byHand = (m: Mapping): Mapping => m.map((f, i) => (i === 3 ? 'deliverBefore' : i === 4 ? null : f));
+    expect(unread(['Delivery date', 'Colour'], ['2026-12-26 11:00', 'red'], byHand)).toEqual([]);
   });
 });
 

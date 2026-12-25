@@ -1,7 +1,8 @@
 /* App-level status tokens the design system does not ship.
-   The lifecycle has 8 states but the DS provides only 6 distinct status hues, so
-   the two "travelling" and two "arrived" states share a colour each — which also
-   reads correctly: the pair means the same thing at either end of the job.
+   There are 10 statuses and fewer distinct hues in the DS, so the two
+   "travelling" and two "arrived" states share a colour each — which also reads
+   correctly: the pair means the same thing at either end of the job. Every other
+   status has a colour of its own (Failed uses the DS's --status-danger).
 
    Kept as vars so domain/status.ts can reference them and no component ever
    hardcodes a hex. */
@@ -12,4 +13,12 @@
   --status-arrived: #0891B2;
   /* PICKED_UP — goods are on board, distinct from both */
   --status-collected: #7C3AED;
+  /* CANCELLED — called off. A dark slate, so it is never read as the mid grey of
+     Unassigned, nor as the red of Failed beside it in the map's Completed tab */
+  --status-cancelled: #374151;
+}
+
+.dark {
+  /* Slate again, light enough to read on a dark card */
+  --status-cancelled: #94A3B8;
 }

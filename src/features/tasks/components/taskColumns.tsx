@@ -10,11 +10,12 @@ import type { ReactNode } from 'react';
 import { Icon, IconButton, Popover, StatusChip } from '@/ui';
 import type { ColumnDef } from '@/ui';
 import { cn } from '@/lib/utils';
-import { dash } from '@/domain/format';
+import { dash, mainNumber, secondNumber } from '@/domain/format';
+import type { OrderNumbers } from '@/domain/format';
 import { formatInZone } from '@/domain/businessTime';
-import { isEditable } from '@/domain/status';
 import type { Task } from '@/domain/types';
 import { COLUMNS } from '../tasks.types';
+import { NoProofChip } from './NoProofChip';
 
 export interface ColumnHandlers {
   onView: (id: string) => void;
@@ -27,6 +28,8 @@ export interface ColumnHandlers {
   onOpenTableSettings: () => void;
   /** Opens the order view on its Ops Log tab. The menu item is hidden without it. */
   onOpenOpsLog?: (task: Task) => void;
+  /** Opens the order view on its Chat tab. */
+  onOpenChat: (task: Task) => void;
 }
 
 const TEXT_ACCESSOR: Record<string, (t: Task) => string> = {
@@ -129,7 +132,7 @@ export function RowActions({ task, h }: { task: Task; h: ColumnHandlers }) {
   const close = () => setOpen(false);
   return (
     <div className="inline-flex items-center justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
-      <IconButton size="sm" title={isEditable(task.status) ? 'Edit task' : 'Open task card'} onClick={() => h.onEdit(task.id)}>
+      <IconButton size="sm" title="Edit task" onClick={() => h.onEdit(task.id)}>
         <Icon name="pencil" size={15} />
       </IconButton>
       <Popover
@@ -188,6 +191,20 @@ export function HighTag() {
   );
 }
 
+/** Our own number, small, under an order that goes by its External ID. Nothing when ours is already the main one. */
+export function SecondNumber({ order }: { order: OrderNumbers }) {
+  const ours = secondNumber(order);
+  if (!ours) return null;
+  return (
+    <span
+      title="Our consignment number"
+      className="ix-clip block max-w-[160px] text-[11px] leading-tight text-muted-foreground"
+    >
+      {ours}
+    </span>
+  );
+}
+
 const TAG = 'shrink-0 rounded px-1.5 py-0.5 text-[9.5px] font-bold uppercase leading-none tracking-wide';
 const opsTime = (iso: string) =>
   formatInZone(iso, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }, 'en-US');
@@ -231,6 +248,25 @@ export function OpsLogBadges({ task }: { task: Task }) {
   );
 }
 
+/** The driver's messages that no operator has read yet; opens the order's chat. */
+export function ChatBadge({ task, onOpen }: { task: Task; onOpen: (task: Task) => void }) {
+  const n = task.chatUnread ?? 0;
+  if (n === 0) return null;
+  const label = `${n} unread ${n === 1 ? 'message' : 'messages'} from the driver`;
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      className={cn(TAG, 'inline-flex cursor-pointer items-center gap-1 bg-primary text-white')}
+      onClick={() => onOpen(task)}
+    >
+      <Icon name="message" size={10} />
+      {n > 99 ? '99+' : n}
+    </button>
+  );
+}
+
 /** Priority as a chip: red for High, muted for Low, plain for Normal. */
 export function PriorityChip({ priority }: { priority: Task['priority'] }) {
   if (priority === 'High') return <HighTag />;
@@ -267,6 +303,7 @@ export function buildColumns(visibleKeys: string[], h: ColumnHandlers): ColumnDe
               {t.priority === 'High' && <HighTag />}
               <DestCell task={t} onView={h.onView} />
               <OpsLogBadges task={t} />
+              <ChatBadge task={t} onOpen={h.onOpenChat} />
             </span>
           ) : (
             <DestCell task={t} onView={h.onView} />
@@ -282,15 +319,19 @@ export function buildColumns(visibleKeys: string[], h: ColumnHandlers): ColumnDe
         render: (t: Task) => (
           <span className="flex items-center gap-1.5">
             {t.priority === 'High' && <HighTag />}
-            <button
-              type="button"
-              className="ix-reset-btn ix-dest ix-clip block max-w-[160px]"
-              title={t.orderNo}
-              onClick={() => h.onView(t.id)}
-            >
-              {dash(t.orderNo)}
-            </button>
+            <span className="min-w-0">
+              <button
+                type="button"
+                className="ix-reset-btn ix-dest ix-clip block max-w-[160px]"
+                title={mainNumber(t)}
+                onClick={() => h.onView(t.id)}
+              >
+                {dash(mainNumber(t))}
+              </button>
+              <SecondNumber order={t} />
+            </span>
             <OpsLogBadges task={t} />
+            <ChatBadge task={t} onOpen={h.onOpenChat} />
           </span>
         ),
       };
@@ -299,7 +340,12 @@ export function buildColumns(visibleKeys: string[], h: ColumnHandlers): ColumnDe
     if (key === 'status')
       return {
         ...base,
-        render: (t: Task) => <StatusChip status={t.status} onClick={() => h.onChangeStatus(t.id)} />,
+        render: (t: Task) => (
+          <span className="inline-flex flex-wrap items-center gap-1">
+            <StatusChip status={t.status} onClick={() => h.onChangeStatus(t.id)} />
+            <NoProofChip task={t} />
+          </span>
+        ),
       };
 
     const accessor = TEXT_ACCESSOR[key];

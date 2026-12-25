@@ -12,8 +12,8 @@
 The operator-facing web console. Vite · React 19 · TypeScript · Tailwind v4 · shadcn/Radix ·
 TanStack Query · React Hook Form + Zod · React Router 7 · Leaflet · `@supabase/supabase-js`.
 
-**213 tests across 22 files** (Vitest + Testing Library, jsdom). Run them rather than trusting that
-number — it moves as features land.
+Tests are Vitest + Testing Library on jsdom, about 1,160 in 89 files. Run them rather than trusting
+that number — it moves as features land.
 
 ---
 
@@ -43,18 +43,47 @@ Supabase Auth issues tokens; this app never mints one and the API only verifies.
 
 ```
 src/
-  app/providers.tsx        Query → Router → Toast → Auth → Users → Tasks → finance stores
+  app/providers.tsx        Query → Router → Toast → Auth → Chat → realtime → Users/Clients/Drivers → Tasks → finance stores → Alerts
   state/AuthProvider.tsx   session + profile; gates the whole tree
-  store/                   server state (TasksProvider, UsersProvider) — Query lives here
+  store/                   server state (TasksProvider, AlertsProvider, DispatchRealtimeProvider, …) — Query lives here
   domain/                  FRAMEWORK-FREE: types, status machine, mappers, trail cleaning
-  lib/                     api.ts, supabase.ts, queryClient.ts, geocode.ts
-  features/                tasks · users · auth · chat · map · finance
+  lib/                     api.ts, supabase.ts, queryClient.ts, geocode.ts, singleFlight.ts, the realtime subscriptions
+  features/                tasks (+ import) · opsLog · quotes · clients · drivers · users · auth · chat · map · finance
+  components/alerts/       the bell and Alert Centre, alert cards, pop-ups
   components/map/          MapCanvas · FitBounds · InvalidateOnResize · RectangleSelect · markers
   ui/index.tsx             the @/ui barrel — hand-rolled wrappers over src/components/ui
 ```
 
 ### The newer screens
 
+- **The orders list** is read by `useTasks`, only while Consignments is open: 500 orders per request,
+  *Load more* for the next 500, 100 rows per page. The cache under `['consignments']` is
+  `{ tasks, total, pages }`. Select all covers every loaded row that passes the filter, so a selection can
+  be longer than the server takes in one request: `store/bulkOrders.ts` (assign, unassign; the table and
+  the map both use it) and `useOverrideStatus` split it and answer as one.
+- **An order goes by its External ID** when it has one that differs from our number. The server stores our
+  number in that field when none was typed, so never test `if (task.externalId)`: `mainNumber` /
+  `secondNumber` in `domain/format.ts` are the only place this is decided. Alerts, invoices, quotes and file
+  names keep `orderNo`. Emptying the External ID on an edit sends `clientReference: null`, which puts our
+  number back.
+- **Alerts** — `AlertsProvider` (innermost) also hosts the order view, the live location, the assign picker
+  and Change status, so an alert's buttons work on any page. Wording, buttons and what counts as news are
+  in `domain/alerts.ts`. `GET /api/alerts/updates`, cached under a root of its own (`ALERT_UPDATES_KEY`),
+  holds today's completed pickups and deliveries (also the Alert Centre's **Updates** tab) and the unread
+  messages from drivers. Its pop-ups only use room the alerts leave free, last 6 s and make no sound. A completion is new by its **proof ids**,
+  never by the group's id, which changes when a late proof joins it.
+- **Order chat** — the Chat tab of the order window (`OrderChatPanel`, which reuses `MessageThread`) and
+  `ChatBadge` on the order row. Both show only while the server sends `chatUnread` as a **number**; the
+  switch is on the server. Operators are no members of these threads and get no inbox message: they learn
+  of a new one from `order.chat.changed` and read it. The read mark is **shared by all operators**, so it
+  moves only for a driver's message, with the browser tab visible and the thread at the bottom. A message
+  refused with `CHAT_CLOSED` reads the chat again at once, so the reason takes the place of the box.
+- **Excel import** — `features/tasks/import/`, up to 1,000 rows, sent 100 at a time with a key per row, so
+  sending again never makes a second order. An order is created without waiting for its address:
+  `pinBacklog.ts` looks up the rest and saves the pins in blocks of 50, also after the window is closed and
+  after a reload. So a pin can land while an order is being edited: `TaskCardModal` then puts in only the
+  delivery pin, province and postcode and keeps what was typed, and a save without a pin reads the order
+  first (`withFoundPin` in `TasksProvider`), because the PUT replaces the whole receiver.
 - **Finance (Clients included, now at `/finance/clients`; `/clients` redirects) and `/users` are
   admin-only.** `App.tsx` nests them under one `AdminOnlyRoute` (`src/app/`), which shows "Not
   available" to anyone else, and `TopNav` hides the Finance dropdown/phone section and Users from
@@ -70,13 +99,17 @@ src/
     unit-tested on its own. That file is where the "which pins, which colours, which tab" logic belongs;
     do not re-derive it in a component.
   - `DispatchRealtimeProvider` subscribes to `dispatch:tasks` and **invalidates, never patches** — the
-    payload is `{id, op}` with no data in it, and `meta.counts` cannot be recomputed from one row.
+    payload is `{id, op}` (plus `ids` when one statement changed a block of orders) with no data in it, and
+    `meta.counts` cannot be recomputed from one row. Its lists are read through `lib/singleFlight.ts`: one
+    read at a time, and one more if a change landed during it. A new list to refresh is an entry in `LISTS`.
+    `order.chat.changed` on the same topic is handled apart, so a message never refetches the map or routes.
   - **Query key is `['consignments','map',{}]`, deliberately.** `TasksProvider.invalidateAll()` already
     invalidates the `['consignments']` prefix, so assigning a driver refetches the map for free. Under
     `['map','pins']` a pin would keep its old colour until realtime happened to save us.
-- **Route planning** — `usePlannedRoute` / `useRouteActions` under `['routes','driver',id]`, deliberately
-  *not* under `['consignments']`: a route redraw costs an OSRM call, and refetching it on every unrelated
-  task edit would be waste.
+- **Route planning** — `useDriverRoutes` / `useRouteActions` (`hooks/usePlannedRoute.ts`): one list per
+  driver under `['routes','driver',id]`, holding Route 1, Route 2, … Reading a route never calls Google (the
+  line is saved on the server), so `TasksProvider.invalidateAll()` and realtime refetch `['routes']` freely.
+  Only planning, Recalculate and Optimise (a suggestion, and applying it) call Google.
 - **Quotes** — `src/features/quotes/`. `quoteDraft.ts` is the pure draft model (no React) and mirrors the
   backend's `quotes.rules.ts` field list, precision and "changed" test exactly — keep them in step.
   `useQuoteDraft` drives `QuoteEditor`, which every surface shares: `QuickQuoteModal` (button beside
@@ -103,17 +136,19 @@ toasts live in `features/*/hooks/use*Actions.ts` and fire **after** the server a
   its state. Row action menus especially.
 - **Hooks before any early return.** A role-based `return` above a `useMemo` changes the hook count
   between renders and React throws.
+- **Waits in tests are long on purpose** (5 s in `src/test/setup.ts`, 30 s a test in `vite.config.ts`): a busy
+  computer made sound tests fail. Do not give one a shorter `timeout`.
 - **`src/test/setup.ts` mocks Supabase and `/api/auth/me` globally.** Without it every page test asserts
   against the login screen. Page smoke tests must `await findBy*` — the tree is empty on the first
   synchronous render while the session resolves.
-- **`weightKg` arrives as a string** from the driver list endpoint (Prisma `Decimal`) and a number from
-  the detail endpoint. Coerce.
 - **Address text is unvalidated on purpose.** City, province and postal code are filled by the picker
   from the geocoder and then left alone — no Zod refine, no DB CHECK, no format enforcement anywhere.
   An operator who edits them is taken at their word. `CA_PROVINCES` still exists, but only as the
   option list for the province `Select`.
-- **Geocoding is one-way: pin → text, never text → pin.** Picking a suggestion or dragging the pin
-  fills the fields; editing them afterwards costs no API call and does not move the pin.
+- **In the forms, geocoding is one-way: pin → text, never text → pin.** Picking a suggestion or dragging
+  the pin fills the fields; editing them afterwards costs no API call and does not move the pin. Only the
+  Excel import looks an address up from its text (`geocodeAddress`), one start every 220 ms: the free tier
+  refuses a burst of parallel calls.
 - **`src/lib/geocode.ts` is TomTom Search, not Photon.** Two shapes to know, both verified against the
   live API: `/search` returns `position` as `{lat, lon}` while `/reverseGeocode` returns it as a
   `"lat,lon"` **string** (read `.lat` off the string and every pin lands at NaN), and Canadian
@@ -169,8 +204,8 @@ Its default marker icon breaks under the bundler, so **always `L.divIcon`**. Bey
 UI with no backend behind it has been removed, and should not come back: COD and fee (columns, totals,
 the Task Card's Invoice tab), team, building, requirements, bulk edit, order Delete (the backend has no
 order delete by design), the toast-only Label / Docket / Export / Notify / Card view toolbar buttons,
-the Auto-Assign tab, the inert Table Settings dropdowns, and the top bar's Dashboard, Reports, Search,
-bell and gear. Per-order label / docket / POD printing is real and stays. Additional services on an
+the Auto-Assign tab, the inert Table Settings dropdowns, and the top bar's Dashboard, Reports, Search
+and gear. (The bell in the top bar is real: it opens the Alert Centre.) Per-order label / docket / POD printing is real and stays. Additional services on an
 order are real (`consignment_services`), picked from the customer's rate card.
 
 Consignment items are real too. An item is exactly what the API takes and returns:

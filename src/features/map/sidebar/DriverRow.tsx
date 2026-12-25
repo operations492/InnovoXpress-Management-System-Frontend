@@ -15,7 +15,6 @@ interface DriverRowProps {
   showSwatch: boolean;
   /** Status hue or the driver's, matching the map. */
   borderColourOf: (pin: MapPinDto) => string;
-  editableOf: (pin: MapPinDto) => boolean;
   openTaskId: string | null;
   onToggle: (driverId: string) => void;
   onOpenTask: (taskId: string) => void;
@@ -37,7 +36,6 @@ export function DriverRow({
   plotEnd,
   showSwatch,
   borderColourOf,
-  editableOf,
   openTaskId,
   onToggle,
   onOpenTask,
@@ -96,7 +94,6 @@ export function DriverRow({
                 onAssign={onAssign}
                 onEdit={onEdit}
                 showDriver={false}
-                editable={editableOf(pin)}
               />
             ))
           )}

@@ -7,6 +7,10 @@
  * digits only and looked up in each field's synonym list. Synonyms are stored already normalised.
  */
 
+/** The four optional time columns, in the order an order's own fields run. */
+export const TIME_FIELDS = ['pickupAfter', 'pickupBefore', 'deliverAfter', 'deliverBefore'] as const;
+export type TimeField = (typeof TIME_FIELDS)[number];
+
 export type ImportFieldKey =
   | 'receiverName'
   | 'address'
@@ -20,7 +24,9 @@ export type ImportFieldKey =
   | 'description'
   | 'pieces'
   | 'weightLb'
-  | 'itemReference';
+  | 'itemReference'
+  | TimeField
+  | 'serviceLevel';
 
 export interface ImportField {
   key: ImportFieldKey;
@@ -28,6 +34,27 @@ export interface ImportField {
   required: boolean;
   synonyms: string[];
 }
+
+/** External ID names the import learned later — see `LEARNED_LATER`. */
+const LATER_EXTERNAL_ID_NAMES = [
+  'consignment',
+  'consignmentno',
+  'consignmentnumber',
+  'consignmentid',
+  'waybill',
+  'waybillno',
+  'waybillnumber',
+  'awb',
+  'awbno',
+  'awbnumber',
+  'airwaybill',
+  'po',
+  'pono',
+  'ponumber',
+  'purchaseorder',
+  'purchaseorderno',
+  'purchaseordernumber',
+];
 
 /**
  * In display order. Only the receiver's name and address are required here: a missing city is filled
@@ -136,6 +163,7 @@ export const IMPORT_FIELDS: ImportField[] = [
       'trackingnumber',
       'tracking',
       'clientreference',
+      ...LATER_EXTERNAL_ID_NAMES,
     ],
   },
   {
@@ -169,7 +197,59 @@ export const IMPORT_FIELDS: ImportField[] = [
     required: false,
     synonyms: ['barcode', 'itemreference', 'sku'],
   },
+  /*
+   * "Due date", "Delivery date" and the like are left out on purpose: such a column usually sits beside a
+   * time column, only one of the two can feed a field, and the date alone would hide the time. So are
+   * "Pickup from", "Pickup by" and "Delivery by": as often a warehouse or a person as a time, and a column of
+   * those would stop every row. All can still be matched by hand.
+   */
+  {
+    key: 'pickupAfter',
+    label: 'Pickup after',
+    required: false,
+    synonyms: ['pickupafter', 'readytime', 'readyat', 'readyfrom', 'readyby', 'collectafter'],
+  },
+  {
+    key: 'pickupBefore',
+    label: 'Pickup before',
+    required: false,
+    synonyms: ['pickupbefore', 'collectbefore'],
+  },
+  {
+    key: 'deliverAfter',
+    label: 'Deliver after',
+    required: false,
+    synonyms: ['deliverafter', 'deliveryafter'],
+  },
+  {
+    key: 'deliverBefore',
+    label: 'Deliver before',
+    required: false,
+    synonyms: ['deliverbefore', 'deliverybefore', 'deliverby', 'dueby', 'duetime', 'deadline', 'deliverydeadline'],
+  },
+  {
+    key: 'serviceLevel',
+    label: 'Service level',
+    required: false,
+    synonyms: ['servicelevel', 'service', 'servicetype'],
+  },
 ];
+
+/** The way out when a column was matched by its name but holds something else. */
+export const SKIP_COLUMN_HINT = "If that column is something else, set it to Don't import";
+
+export const fieldLabel = (key: ImportFieldKey): string => IMPORT_FIELDS.find((f) => f.key === key)?.label ?? key;
+
+/**
+ * Header names an earlier version of the import did not know, so it left those columns unmatched and
+ * remembered them as "Don't import". That was never the operator's choice — see `readClientPrefs`.
+ */
+export const LEARNED_LATER: ReadonlySet<string> = new Set([
+  ...LATER_EXTERNAL_ID_NAMES,
+  ...IMPORT_FIELDS.flatMap((f) =>
+    f.key === 'serviceLevel' || (TIME_FIELDS as readonly string[]).includes(f.key) ? f.synonyms : [],
+  ),
+]);
 
 /** Lowercase, then drop everything that is not a-z or 0-9: "Street / suite" → "streetsuite". */
 export function normaliseHeader(s: string): string {
@@ -206,4 +286,10 @@ export const TEMPLATE_EXAMPLE_ROW: string[] = [
   'Gift box',
   '1',
   '2.5',
+  '09:00',
+  '12:00',
+  '12:00',
+  '17:00',
+  // Blank: levels are the admin's own list, and a name that is not on it stops the row.
+  '',
 ];

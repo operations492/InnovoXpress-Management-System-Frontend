@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import type { MapDriverDto, MapPinDto } from '@/lib/api';
+import { ALL_STATUSES } from '@/domain/status';
+import type { MapDriverDto, MapPinDto, RouteDto, RouteStopDto } from '@/lib/api';
 import {
+  TASK_TAB_STATUSES,
   activeDriver,
+  activeRoute,
   boundsOf,
   colourMode,
   driverFilter,
@@ -12,6 +15,7 @@ import {
   mapPinsFor,
   mapViewReducer,
   otherEnd,
+  otherRouteStops,
   plotAt,
   selectedPins,
   visiblePins,
@@ -69,6 +73,17 @@ const roster: MapDriverDto[] = [
 
 const run = (state: MapViewState, ...actions: MapViewAction[]) =>
   actions.reduce(mapViewReducer, state);
+
+/** Only what the view state reads of a route. */
+const route = (id: string, status: RouteDto['status'] = 'ACTIVE', stops: string[] = []) =>
+  ({
+    id,
+    status,
+    stops: stops.map(
+      (consignmentId) =>
+        ({ consignmentId, status: status === 'COMPLETED' ? 'DELIVERED' : 'ASSIGNED' }) as RouteStopDto,
+    ),
+  }) as RouteDto;
 
 /* ------------------------------------------------------------------ */
 
@@ -230,6 +245,29 @@ describe('filtering', () => {
     expect(unassigned.length + assigned.length + completed.length).toBe(pins.length);
   });
 
+  it('places every status in exactly one tab', () => {
+    // A status in no tab would vanish from the map with no error anywhere.
+    const placed = Object.values(TASK_TAB_STATUSES).flat();
+    expect([...placed].sort()).toEqual([...ALL_STATUSES].sort());
+  });
+
+  it('shows failed and cancelled orders under Completed, with a driver or without', () => {
+    const closed = [
+      ...pins,
+      withDriver('d1', { id: 'f1', status: 'FAILED' }),
+      pin({ id: 'x1', status: 'CANCELLED' }),
+    ];
+    const ids = (taskTab: 'unassigned' | 'assigned' | 'completed') =>
+      visiblePins(closed, { ...initialMapView, taskTab }).map((p) => p.id);
+
+    expect(ids('completed')).toEqual(['c1', 'f1', 'x1']);
+    // A cancelled order with no driver is not waiting for one, and a failed order
+    // that kept its driver is not work that driver still carries.
+    expect(ids('unassigned')).toEqual(['u1']);
+    expect(ids('assigned')).toEqual(['a1', 'a2']);
+    expect(mapPinsFor(closed, { ...initialMapView, tab: 'drivers' }).map((p) => p.id)).toEqual(['a1', 'a2']);
+  });
+
   it('narrows to one driver', () => {
     const state: MapViewState = {
       ...initialMapView,
@@ -258,6 +296,20 @@ describe('filtering', () => {
     expect(visiblePins(pins, { ...base, query: 'bloor' })).toHaveLength(2);
     expect(visiblePins(pins, { ...base, query: 'Driver d1' }).map((p) => p.id)).toEqual(['a1']);
     expect(visiblePins(pins, { ...base, query: 'nothing here' })).toHaveLength(0);
+  });
+
+  it('finds an order by our number and by its External ID', () => {
+    const pins = [
+      pin({ id: 'a', orderNo: 'DRZ-20261224-0001', clientReference: 'PO-77' }),
+      pin({ id: 'b', orderNo: 'DRZ-20261224-0002', clientReference: null }),
+      // From a server that does not send it yet.
+      pin({ id: 'c', orderNo: 'DRZ-20261224-0003' }),
+    ];
+    const found = (query: string) => visiblePins(pins, { ...initialMapView, query }).map((p) => p.id);
+
+    expect(found('po-77')).toEqual(['a']);
+    expect(found('0001')).toEqual(['a']);
+    expect(found('0003')).toEqual(['c']);
   });
 
   it('is empty rather than throwing when there are no pins', () => {
@@ -370,6 +422,78 @@ describe('the camera', () => {
 
     // All three differ, so each switch is a re-centre.
     expect(new Set([frameIntent(onTasks), frameIntent(onCompleted), frameIntent(onDrivers)]).size).toBe(3);
+  });
+});
+
+describe('which route is shown', () => {
+  const onAli = run(
+    initialMapView,
+    { type: 'SELECT_TAB', tab: 'drivers' },
+    { type: 'SELECT_DRIVER', driverId: 'd1' },
+  );
+  const routes = [route('r1'), route('r2'), route('r3', 'COMPLETED')];
+
+  it('is the first unfinished one until a tab is picked', () => {
+    expect(activeRoute(onAli, routes)?.id).toBe('r1');
+    expect(activeRoute(onAli, [route('r0', 'COMPLETED'), ...routes])?.id).toBe('r1');
+    expect(activeRoute(onAli, [route('r3', 'COMPLETED')])?.id).toBe('r3');
+    expect(activeRoute(onAli, [])).toBeNull();
+  });
+
+  it('follows the picked tab, also a finished route', () => {
+    const s = run(onAli, { type: 'SELECT_ROUTE', routeId: 'r3' });
+    expect(activeRoute(s, routes)?.id).toBe('r3');
+  });
+
+  it('falls back when the picked route is cancelled, and keeps the hint', () => {
+    const s = run(onAli, { type: 'SELECT_ROUTE', routeId: 'r2' });
+    expect(activeRoute(s, [route('r1')])?.id).toBe('r1');
+    // Briefly absent from a refetch, like a driver: it comes back by itself.
+    expect(activeRoute(s, routes)?.id).toBe('r2');
+  });
+
+  it('does not carry a route over to another driver or another tab', () => {
+    const s = run(onAli, { type: 'SELECT_ROUTE', routeId: 'r2' });
+    expect(run(s, { type: 'SELECT_DRIVER', driverId: 'd2' }).selectedRouteId).toBeNull();
+    expect(run(s, { type: 'SELECT_DRIVER', driverId: 'd1' }).selectedRouteId).toBeNull();
+    expect(run(s, { type: 'CLEAR_DRIVER' }).selectedRouteId).toBeNull();
+    expect(run(s, { type: 'SELECT_TAB', tab: 'tasks' }).selectedRouteId).toBeNull();
+  });
+
+  it('opens a planned route in one step, also when its driver is already open', () => {
+    const show: MapViewAction = { type: 'SHOW_ROUTE', driverId: 'd1', routeId: 'r2' };
+    const before = run(initialMapView, { type: 'SELECT_MANY', taskIds: ['a', 'b'], additive: false });
+
+    for (const s of [run(before, show), run(onAli, show), run(onAli, show, show)]) {
+      expect([s.tab, s.selectedDriverId, s.selectedRouteId]).toEqual(['drivers', 'd1', 'r2']);
+      expect(s.selectedTaskIds).toEqual([]);
+    }
+  });
+
+  it('switching routes does not move the camera or drop the selection', () => {
+    const selected = run(onAli, { type: 'SELECT_MANY', taskIds: ['a'], additive: false });
+    const s = run(selected, { type: 'SELECT_ROUTE', routeId: 'r2' });
+    expect(frameIntent(s)).toBe(frameIntent(selected));
+    expect(s.selectedTaskIds).toEqual(['a']);
+    expect(run(s, { type: 'SELECT_ROUTE', routeId: 'r2' })).toBe(s);
+  });
+
+  it('dims the orders of the other routes, and never one of the route on screen', () => {
+    const [one, two, done] = [
+      route('r1', 'ACTIVE', ['a', 'b']),
+      route('r2', 'ACTIVE', ['c']),
+      route('r3', 'COMPLETED', ['d', 'a']),
+    ];
+    expect([...otherRouteStops([one, two, done], one)].sort()).toEqual(['c', 'd']);
+    expect([...otherRouteStops([one, two, done], two)].sort()).toEqual(['a', 'b', 'd']);
+    expect(otherRouteStops([one], one).size).toBe(0);
+    expect(otherRouteStops([], null).size).toBe(0);
+  });
+
+  it('does not dim an order put back to work after its route was finished: it is on no route', () => {
+    const done = route('r1', 'COMPLETED', ['a', 'b']);
+    done.stops[0]!.status = 'ASSIGNED';
+    expect([...otherRouteStops([done, route('r2', 'ACTIVE', ['c'])], route('r2', 'ACTIVE', ['c']))]).toEqual(['b']);
   });
 });
 

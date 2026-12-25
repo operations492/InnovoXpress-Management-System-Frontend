@@ -3,12 +3,13 @@
  * of every modal/popover. Tab/filters/sort live in the URL (useTaskFilters); selection
  * and which modal is open are local UI state.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Button, ConfirmDialog, Icon, Popover, SplitButton, Tabs } from '@/ui';
 import { useToast } from '@/components/Toast';
 import { TASK_TABS, TAB_LABELS, canAssignDriver, statusLabel } from '@/domain/status';
-import type { TaskStatus } from '@/domain/status';
+import { nameSome } from '@/domain/format';
+import type { OverrideResultDto, RouteDto } from '@/lib/api';
 import type { TaskFormValues } from '@/domain/schemas';
 import type { Task, TaskItem } from '@/domain/types';
 import { useTaskFilters } from './hooks/useTaskFilters';
@@ -21,6 +22,8 @@ import { useTasksStore } from '@/store/TasksProvider';
 import { TaskToolbar } from './components/TaskToolbar';
 import type { OpsFilter, ToolbarActions } from './components/TaskToolbar';
 import { TaskTable } from './components/TaskTable';
+import { TablePager } from './components/TablePager';
+import { OlderOrders } from './components/OlderOrders';
 import type { ColumnHandlers } from './components/taskColumns';
 import { DateFilterMenu } from './components/DateFilterMenu';
 import { ActiveTasksFilterMenu } from './components/ActiveTasksFilterMenu';
@@ -33,14 +36,26 @@ import { DriverLocationModal } from './components/DriverLocationModal';
 import { TableSettingsModal } from './components/TableSettingsModal';
 import { SearchPanel } from './components/SearchPanel';
 import { ImportDialog } from './import/ImportDialog';
+import { CreateRouteModal } from '@/features/map/CreateRouteModal';
+import { taskToRoutable } from '@/features/map/state/routePlan';
 import { QuickQuoteModal } from '@/features/quotes/QuickQuoteModal';
 import type { QuoteHandoff } from '@/features/quotes/quoteDraft';
 
 const TAB_ITEMS = TASK_TABS.map((t) => ({ value: t, label: TAB_LABELS[t] }));
 
+/** Rows on screen at once. */
+const TABLE_PAGE = 100;
+
 /** Client-side Ops Log filter over the loaded rows (the row summary comes with the list). */
 const matchesOpsFilter = (t: Task, f: OpsFilter) =>
   f === 'any' || (f === 'open' ? (t.opsLog?.openActions ?? 0) > 0 : t.opsLog?.cancellation != null);
+
+/** The tasks as the list has them now; one that is not in it stays as it was. */
+function asLoadedNow(tasks: Task[] | null | undefined, allTasks: Task[]): Task[] {
+  if (!tasks) return [];
+  const loaded = new Map(allTasks.map((t) => [t.id, t]));
+  return tasks.map((t) => loaded.get(t.id) ?? t);
+}
 
 export function TasksPage() {
   const { flash } = useToast();
@@ -57,7 +72,8 @@ export function TasksPage() {
     clearChecklists,
     setSort,
   } = useTaskFilters();
-  const { allTasks, rows: loadedRows, totals: loadedTotals } = useTasks(filters);
+  const list = useTasks(filters);
+  const { allTasks, rows: loadedRows, totals: loadedTotals } = list;
   // Ops Log filter: local and client-side, over whatever the tab and filters
   // loaded — every list row already carries its Ops Log summary.
   const [opsFilter, setOpsFilter] = useState<OpsFilter>('any');
@@ -70,6 +86,23 @@ export function TasksPage() {
     [loadedTotals, opsFilter, rows.length],
   );
   const selection = useSelection();
+
+  // The table shows one page of the matching rows; the selection and Select all
+  // cover every page.
+  const [page, setPage] = useState(1);
+  const tableRef = useRef<HTMLDivElement>(null);
+  useEffect(() => setPage(1), [filters, opsFilter]);
+  const pageCount = Math.max(1, Math.ceil(rows.length / TABLE_PAGE));
+  const shownPage = Math.min(page, pageCount);
+  const pageRows = useMemo(
+    () => rows.slice((shownPage - 1) * TABLE_PAGE, shownPage * TABLE_PAGE),
+    [rows, shownPage],
+  );
+  const onPage = (next: number) => {
+    setPage(next);
+    if (tableRef.current) tableRef.current.scrollTop = 0;
+  };
+
   const columns = useTableColumns();
   const actions = useTaskActions();
 
@@ -77,9 +110,13 @@ export function TasksPage() {
   const [cardId, setCardId] = useState<string | null>(null);
   const [viewId, setViewId] = useState<string | null>(null);
   // Which tab the order view opens on; undefined keeps the view's own default.
-  const [viewTab, setViewTab] = useState<'opsLog' | undefined>(undefined);
+  const [viewTab, setViewTab] = useState<'opsLog' | 'chat' | undefined>(undefined);
   const [trackId, setTrackId] = useState<string | null>(null);
-  const [statusId, setStatusId] = useState<string | null>(null);
+  // The orders the Change status window is open for: one from a row or the card,
+  // or the whole selection from the bulk bar.
+  const [statusFor, setStatusFor] = useState<{ tasks: Task[]; bulk: boolean } | null>(null);
+  // The selection the Assign & route window is open for.
+  const [routeFor, setRouteFor] = useState<Task[] | null>(null);
   const [showNewTask, setShowNewTask] = useState(false);
   // The split button's arrow menu, and the Excel import it opens.
   const [newMenuOpen, setNewMenuOpen] = useState(false);
@@ -150,6 +187,57 @@ export function TasksPage() {
 
   const needSelection = useCallback(() => flash('Select one or more tasks first'), [flash]);
 
+  /* ---------------------------------------------------------- Change status */
+  const openStatus = useCallback((task: Task | null) => {
+    if (task) setStatusFor({ tasks: [task], bulk: false });
+  }, []);
+
+  // Looked up in everything loaded, not in `rows`: a filter or a search narrows
+  // the table without clearing the selection.
+  const selectedTasks = useCallback(
+    (ids: string[]) => {
+      const chosen = new Set(ids);
+      const tasks = allTasks.filter((t) => chosen.has(t.id));
+      const gone = chosen.size - tasks.length;
+      if (gone > 0) flash(`${gone} selected ${gone === 1 ? 'order is' : 'orders are'} no longer in the list and left out`);
+      return tasks;
+    },
+    [allTasks, flash],
+  );
+  const openBulkStatus = useCallback(
+    (ids: string[]) => {
+      const tasks = selectedTasks(ids);
+      if (tasks.length) setStatusFor({ tasks, bulk: true });
+    },
+    [selectedTasks],
+  );
+
+  // The orders as the list has them now. One that left the list meanwhile, or was
+  // opened from the card without ever being in it, stays as it was when opened.
+  const statusTasks = useMemo(() => asLoadedNow(statusFor?.tasks, allTasks), [statusFor, allTasks]);
+
+  // The orders that failed stay selected, so they can be tried again.
+  const onStatusDone = (result: OverrideResultDto) => {
+    if (statusFor?.bulk) selection.set(result.failed.map((f) => f.id));
+  };
+
+  /* --------------------------------------------------------- Assign & route */
+  const openRoute = useCallback(
+    (ids: string[]) => {
+      const tasks = selectedTasks(ids);
+      if (tasks.length) setRouteFor(tasks);
+    },
+    [selectedTasks],
+  );
+  const routeOrders = useMemo(() => asLoadedNow(routeFor, allTasks).map(taskToRoutable), [routeFor, allTasks]);
+
+  // On to the map, because the route is not sent yet and Send is only there.
+  const onRouteDone = (route: RouteDto) => {
+    setRouteFor(null);
+    selection.clear();
+    navigate(`/map?${new URLSearchParams({ tab: 'drivers', driver: route.driver.id, route: route.id })}`);
+  };
+
   /* ----------------------------------------------------------- Row handlers */
   const openAssign = useCallback((taskId: string | null) => {
     setAssignTaskId(taskId);
@@ -157,7 +245,7 @@ export function TasksPage() {
   }, []);
 
   // Both set together, so the view opens straight onto the asked-for tab.
-  const openView = useCallback((id: string, tab?: 'opsLog') => {
+  const openView = useCallback((id: string, tab?: 'opsLog' | 'chat') => {
     setViewTab(tab);
     setViewId(id);
   }, []);
@@ -170,15 +258,16 @@ export function TasksPage() {
     () => ({
       onView: (id) => openView(id),
       onOpenOpsLog: (task) => openView(task.id, 'opsLog'),
+      onOpenChat: (task) => openView(task.id, 'chat'),
       onAssign: (id) => openAssign(id),
-      onChangeStatus: (id) => setStatusId(id),
+      onChangeStatus: (id) => openStatus(byId(id)),
       onEdit: (id) => setCardId(id),
       onSort: setSort,
       sortKey: filters.sortKey,
       sortDir: filters.sortDir,
       onOpenTableSettings: () => setShowTableSettings(true),
     }),
-    [openView, openAssign, setSort, filters.sortKey, filters.sortDir],
+    [openView, openAssign, openStatus, byId, setSort, filters.sortKey, filters.sortDir],
   );
 
   // A selection hidden by the new filter would still be acted on by the bulk
@@ -193,20 +282,26 @@ export function TasksPage() {
     () => ({
       onNewTask: () => setShowNewTask((s) => !s),
       onAssign: () => (selection.selected.length ? openAssign(null) : needSelection()),
+      onRoute: () => (selection.selected.length ? openRoute(selection.selected) : needSelection()),
       onUnassign: () => (selection.selected.length ? setUnassignConfirmOpen(true) : needSelection()),
+      onChangeStatus: () => (selection.selected.length ? openBulkStatus(selection.selected) : needSelection()),
       onTableSettings: () => setShowTableSettings(true),
-      onEditFirst: () => (rows.length ? setCardId(rows[0].id) : needSelection()),
+      onEditFirst: () => (pageRows.length ? setCardId(pageRows[0].id) : needSelection()),
       onClearSelection: selection.clear,
     }),
-    [selection, openAssign, needSelection, rows],
+    [selection, openAssign, openRoute, openBulkStatus, needSelection, pageRows],
   );
 
   /* --------------------------------------------------------- Selection: all */
+  const allChecked = useMemo<boolean | 'indeterminate'>(() => {
+    const chosen = new Set(selection.selected);
+    const picked = rows.filter((r) => chosen.has(r.id)).length;
+    if (picked === 0) return false;
+    return picked === rows.length ? true : 'indeterminate';
+  }, [rows, selection.selected]);
   const onToggleAll = useCallback(() => {
-    const ids = rows.map((r) => r.id);
-    const allSelected = ids.length > 0 && ids.every((id) => selection.selected.includes(id));
-    selection.set(allSelected ? [] : ids);
-  }, [rows, selection]);
+    selection.set(allChecked === true ? [] : rows.map((r) => r.id));
+  }, [rows, selection, allChecked]);
 
   const drivers = useDrivers();
   const { assigning } = useTasksStore();
@@ -223,7 +318,7 @@ export function TasksPage() {
   // refuse anyway, and saying why up front beats an error after the click.
   const assignLocked =
     assignTask && !canAssignDriver(assignTask.status)
-      ? `This order is ${statusLabel(assignTask.status)}, so its driver can no longer be changed. A driver can be assigned or swapped only while the order is Unassigned or Assigned.`
+      ? `This order is ${statusLabel(assignTask.status)}, and a driver can be assigned or swapped here only while it is Unassigned or Assigned. Use Change status to give it another driver.`
       : null;
   const doAssign = (driverId: string) => {
     const ids = assignTaskId ? [assignTaskId] : selection.selected;
@@ -231,28 +326,6 @@ export function TasksPage() {
     setAssignOpen(false);
     if (!assignTaskId) selection.clear();
   };
-
-  /* ---------------------------------------------------------- Change status */
-  const statusTask = byId(statusId);
-  const doChangeStatus = (status: TaskStatus) => {
-    if (statusId) void actions.changeStatus(statusId, status);
-    setStatusId(null);
-  };
-  // Offered only while the order is still Assigned: once a driver has started,
-  // the server refuses to take the job back.
-  const statusUnassign =
-    statusTask && statusTask.status === 'ASSIGNED'
-      ? {
-          driverName: statusTask.driverAssigned ? statusTask.driver : null,
-          // Through the bulk endpoint so a refusal (e.g. the driver already
-          // started) comes back as a message the modal shows inline; the modal
-          // closes itself on success.
-          onUnassign: async () => {
-            const r = await actions.unassignMany([statusTask.id]);
-            if (r.counts.failed > 0) throw new Error(r.failed[0]?.message ?? 'Could not unassign');
-          },
-        }
-      : undefined;
 
   /* -------------------------------------------------------- Bulk unassign */
   const unassignCount = selection.selected.length;
@@ -263,7 +336,7 @@ export function TasksPage() {
     try {
       const { counts, failed } = await actions.unassignMany(ids);
       const skipped = failed.length
-        ? ` · ${counts.failed} skipped: ${failed.map((f) => `${f.orderNo ?? f.id} (${f.message})`).join('; ')}`
+        ? ` · ${counts.failed} skipped: ${nameSome(failed)}`
         : '';
       flash(`${counts.unassigned} unassigned${skipped}`);
       selection.clear();
@@ -280,7 +353,8 @@ export function TasksPage() {
   // no timeline, so a summary here would show an itemless order and then fail
   // to save.
   const cardTask = useTask(cardId);
-  const onCardSave = (id: string, values: TaskFormValues, items: TaskItem[]) => actions.update(id, values, items);
+  const onCardSave = (id: string, values: TaskFormValues, items: TaskItem[], editReason?: string) =>
+    actions.update(id, values, items, editReason);
 
   /* --------------------------------------------------------------- New task */
   const onCreate = async (values: TaskFormValues, items: TaskItem[]) => {
@@ -391,8 +465,18 @@ export function TasksPage() {
             actions={toolbarActions}
             opsFilter={opsFilter}
             onOpsFilterChange={onOpsFilterChange}
+            older={
+              <OlderOrders
+                loaded={allTasks.length}
+                total={list.total}
+                hasMore={list.hasMore}
+                loadingMore={list.loadingMore}
+                loadMoreFailed={list.loadMoreFailed}
+                onLoadMore={list.loadMore}
+              />
+            }
           />
-          <div className="min-h-0 flex-1 overflow-auto p-2 sm:p-4">
+          <div ref={tableRef} className="min-h-0 flex-1 overflow-auto p-2 sm:p-4">
             <NewConsignmentCard
               open={showNewTask}
               onClose={() => setShowNewTask(false)}
@@ -400,12 +484,21 @@ export function TasksPage() {
               handoff={handoff}
             />
             <TaskTable
-              rows={rows}
+              rows={pageRows}
               visibleKeys={columns.visibleKeys}
               selected={selection.selected}
               onToggleRow={selection.toggle}
               onToggleAll={onToggleAll}
+              allChecked={allChecked}
+              emptyText={list.loading ? 'Loading…' : 'No tasks found'}
               handlers={handlers}
+            />
+            <TablePager
+              page={shownPage}
+              pageCount={pageCount}
+              count={rows.length}
+              pageSize={TABLE_PAGE}
+              onPage={onPage}
             />
           </div>
         </>
@@ -426,11 +519,16 @@ export function TasksPage() {
         lockedReason={assignLocked}
       />
       <ChangeStatusModal
-        open={!!statusId}
-        task={statusTask}
-        onClose={() => setStatusId(null)}
-        onSave={doChangeStatus}
-        unassign={statusUnassign}
+        open={!!statusFor}
+        tasks={statusTasks}
+        onClose={() => setStatusFor(null)}
+        onDone={onStatusDone}
+      />
+      <CreateRouteModal
+        open={!!routeFor}
+        orders={routeOrders}
+        onClose={() => setRouteFor(null)}
+        onDone={onRouteDone}
       />
       <ConfirmDialog
         open={unassignConfirmOpen}
@@ -450,7 +548,8 @@ export function TasksPage() {
         onSave={onCardSave}
         onChangeStatus={(id) => {
           setCardId(null);
-          setStatusId(id);
+          // The card opens orders the list does not hold (Search, an alert, a link).
+          openStatus(byId(id) ?? cardTask);
         }}
       />
       <DriverLocationModal

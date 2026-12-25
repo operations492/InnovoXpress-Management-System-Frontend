@@ -21,6 +21,7 @@ import {
   type TimelineDto,
 } from '@/lib/api';
 import { businessClock, businessDate, formatInZone, zonedParts } from '@/domain/businessTime';
+import { stepOf } from '@/domain/status';
 import { cn } from '@/lib/utils';
 import { Label, NUM, SUBCARD, T_TD, T_TH } from './invoiceUi';
 
@@ -66,15 +67,31 @@ function humanize(code: string): string {
 
 const Dash = () => <span className="text-muted-foreground">—</span>;
 
-/** The newest moment the order reached `status`, as the wait rule reads it. */
-function lastReached(timeline: TimelineDto[] | undefined, status: string): string | null {
-  let latest: string | null = null;
-  for (const e of timeline ?? []) {
-    if (e.toStatus === status && (!latest || Date.parse(e.recordedAt) > Date.parse(latest))) {
-      latest = e.recordedAt;
-    }
+/** Oldest first. */
+const inOrder = (events: TimelineDto[]) =>
+  [...events].sort((a, b) => Date.parse(a.recordedAt) - Date.parse(b.recordedAt));
+
+/**
+ * One stop's wait, by the rule the server bills by (backend utils/stopWait.ts):
+ * from the last arrival before the current proof, to that proof. An order can be
+ * moved back and driven again, and moving it back before the stop forgets the
+ * earlier arrival. Without a proof nothing says when the wait ended.
+ */
+function waitSpan(
+  detail: ConsignmentDto | undefined,
+  leg: PodLegDto['leg'],
+): { arrived: string | null; proof: string | null } {
+  const proof = detail?.proofs?.find((p) => p.leg === leg)?.capturedAt ?? null;
+  const stop = leg === 'PICKUP' ? 'AT_PICKUP' : 'AT_DELIVERY';
+  let arrived: string | null = null;
+  for (const e of inOrder(detail?.timeline ?? [])) {
+    if (proof && Date.parse(e.recordedAt) > Date.parse(proof)) break;
+    const step = stepOf(e.toStatus);
+    if (e.toStatus === stop) arrived = e.recordedAt;
+    // -1 is Failed or Cancelled: neither says the driver left the stop.
+    else if (step !== -1 && step < stepOf(stop)) arrived = null;
   }
-  return latest;
+  return { arrived, proof };
 }
 
 /* -------------------------------------------------------------------- tab */
@@ -140,20 +157,8 @@ export function JobDetailsTab({ line }: JobDetailsTabProps) {
               </tr>
             </thead>
             <tbody>
-              <WaitRow
-                stop="Pickup"
-                arrived={lastReached(detail?.timeline, 'AT_PICKUP')}
-                proof={pickupProof?.capturedAt ?? detail?.pickedUpAt ?? line.consignment.pickedUpAt}
-                minutes={line.pickupWaitMinutes}
-              />
-              <WaitRow
-                stop="Delivery"
-                arrived={lastReached(detail?.timeline, 'AT_DELIVERY')}
-                proof={
-                  deliveryProof?.capturedAt ?? detail?.deliveredAt ?? line.consignment.deliveredAt
-                }
-                minutes={line.deliveryWaitMinutes}
-              />
+              <WaitRow stop="Pickup" {...waitSpan(detail, 'PICKUP')} minutes={line.pickupWaitMinutes} />
+              <WaitRow stop="Delivery" {...waitSpan(detail, 'DELIVERY')} minutes={line.deliveryWaitMinutes} />
             </tbody>
             {/* Waiting is charged on the whole job: the two stops are added,
                 and the free minutes come off that sum once, not per stop. */}
@@ -327,7 +332,7 @@ function WaitRow({
   let span: ReactNode = <Dash />;
   if (arrived || proof) {
     let from = arrived ? clockSec(arrived) : '—';
-    let to = proof ? clockSec(proof) : '—';
+    let to = proof ? clockSec(proof) : 'no proof';
     if (arrived && proof) {
       if (businessDate(arrived) !== businessDate(proof)) {
         // A wait across midnight names both days.
@@ -512,7 +517,7 @@ function ProofCard({
 }
 
 function TimelineBlock({ events }: { events: TimelineDto[] }) {
-  const ordered = [...events].sort((a, b) => Date.parse(a.recordedAt) - Date.parse(b.recordedAt));
+  const ordered = inOrder(events);
   const first = ordered[0].recordedAt;
   const last = ordered[ordered.length - 1].recordedAt;
   const multiDay = businessDate(first) !== businessDate(last);
@@ -546,7 +551,10 @@ function TimelineBlock({ events }: { events: TimelineDto[] }) {
               </div>
               <div className="whitespace-pre-line text-[12px] text-muted-foreground">
                 by{' '}
-                {(e.toStatus === 'ASSIGNED' || e.toStatus === 'UNASSIGNED' ? null : e.driver?.name) ??
+                {/* The driver on a step dispatch set is whose job it is, not who did it. */}
+                {(e.isOverride || e.toStatus === 'ASSIGNED' || e.toStatus === 'UNASSIGNED'
+                  ? null
+                  : e.driver?.name) ??
                   e.actorEmail ??
                   'System'}
                 {e.note ? ` · ${e.note}` : ''}

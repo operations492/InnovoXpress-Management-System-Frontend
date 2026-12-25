@@ -1,5 +1,5 @@
 import { Checkbox, Icon, Input, Switch } from '@/ui';
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import type { MapDriverDto, MapPinDto } from '@/lib/api';
 import { TASK_TABS, type MapViewAction, type MapViewState, type TaskTab } from '../state/mapView';
 import { useIncrementalList } from '../hooks/useIncrementalList';
@@ -15,7 +15,6 @@ interface MapSidebarProps {
   drivers: MapDriverDto[];
   tasksForDriver: (driverId: string) => MapPinDto[];
   borderColourOf: (pin: MapPinDto) => string;
-  editableOf: (pin: MapPinDto) => boolean;
   onOpenTask: (taskId: string) => void;
   onAssign: (taskId: string) => void;
   onEdit: (taskId: string) => void;
@@ -28,6 +27,8 @@ interface MapSidebarProps {
    * is how the sidebar and the line end up showing different orders.
    */
   routePanel?: ReactNode;
+  /** The panel shows the route the operator picked, not one the map fell back to. */
+  routePicked: boolean;
 }
 
 const TAB_LABELS: Record<TaskTab, string> = {
@@ -51,14 +52,22 @@ export function MapSidebar({
   drivers,
   tasksForDriver,
   borderColourOf,
-  editableOf,
   onOpenTask,
   onAssign,
   onEdit,
   loading,
   routePanel,
+  routePicked,
 }: MapSidebarProps) {
   const { visible, hasMore, remaining, sentinel } = useIncrementalList(taskPins, 100);
+
+  // A route asked for by name (just planned, or its tab) is what the operator came for,
+  // and it lies below all of the driver's jobs. Once the lists above it are there.
+  const routeTop = useRef<HTMLDivElement>(null);
+  const routeReady = routePicked && !loading && drivers.length > 0;
+  useEffect(() => {
+    if (routeReady) routeTop.current?.scrollIntoView?.({ block: 'start' });
+  }, [state.selectedRouteId, routeReady]);
 
   // A Set for the per-row lookup; the reducer keeps an array because selection
   // order matters to it, and 100 `includes` calls per render would not.
@@ -183,7 +192,6 @@ export function MapSidebar({
                 onAssign={onAssign}
                 onEdit={onEdit}
                 showDriver={state.taskTab !== 'unassigned'}
-                editable={editableOf(pin)}
               />
             ))}
 
@@ -226,7 +234,6 @@ export function MapSidebar({
                   plotEnd={state.plotEnd}
                   showSwatch={state.colourByDriver}
                   borderColourOf={borderColourOf}
-                  editableOf={editableOf}
                   openTaskId={state.openTaskId}
                   onToggle={(driverId) => dispatch({ type: 'SELECT_DRIVER', driverId })}
                   onOpenTask={onOpenTask}
@@ -240,7 +247,9 @@ export function MapSidebar({
                 inside DriverRow so the accordion stays a pure presentation of
                 tasks and the route keeps its own state and mutations. */}
             {routePanel && (
-              <div className="border-t px-2 py-2">{routePanel}</div>
+              <div ref={routeTop} className="border-t px-2 py-2">
+                {routePanel}
+              </div>
             )}
           </div>
         </>

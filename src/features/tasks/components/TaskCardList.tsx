@@ -1,8 +1,9 @@
 import { Checkbox, StatusChip } from '@/ui';
 import { cn } from '@/lib/utils';
-import { dash } from '@/domain/format';
+import { dash, mainNumber } from '@/domain/format';
 import type { Task } from '@/domain/types';
-import { DriverCell, HighTag, RowActions, type ColumnHandlers } from './taskColumns';
+import { NoProofChip } from './NoProofChip';
+import { ChatBadge, DriverCell, HighTag, RowActions, SecondNumber, type ColumnHandlers } from './taskColumns';
 
 /**
  * The consignment list on a phone: one card per order instead of a twelve
@@ -14,15 +15,17 @@ export function TaskCardList({
   rows,
   selected,
   onToggleRow,
+  emptyText = 'No tasks found',
   handlers: h,
 }: {
   rows: Task[];
   selected: string[];
   onToggleRow: (id: string) => void;
+  emptyText?: string;
   handlers: ColumnHandlers;
 }) {
   if (rows.length === 0) {
-    return <p className="py-10 text-center text-[13px] text-muted-foreground">No tasks found</p>;
+    return <p className="py-10 text-center text-[13px] text-muted-foreground">{emptyText}</p>;
   }
 
   return (
@@ -50,14 +53,19 @@ export function TaskCardList({
                     className="ix-reset-btn truncate font-mono text-[13px] font-semibold text-primary"
                     onClick={() => h.onView(t.id)}
                   >
-                    {dash(t.orderNo)}
+                    {dash(mainNumber(t))}
                   </button>
+                  <ChatBadge task={t} onOpen={h.onOpenChat} />
                 </div>
+                <SecondNumber order={t} />
                 <div className="truncate text-muted-foreground">
                   {[t.merchant, t.serviceLevel].filter(Boolean).join(' · ') || '—'}
                 </div>
               </div>
-              <StatusChip status={t.status} onClick={() => h.onChangeStatus(t.id)} />
+              <div className="flex flex-col items-end gap-1">
+                <StatusChip status={t.status} onClick={() => h.onChangeStatus(t.id)} />
+                <NoProofChip task={t} />
+              </div>
             </div>
 
             <button

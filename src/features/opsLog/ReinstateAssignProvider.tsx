@@ -2,11 +2,11 @@
  * "Reinstate & assign" — the answer to a single assign refused with
  * CANCELLATION_ON_FILE.
  *
- * The server refuses to give a driver an order the customer has cancelled
- * (the cancellation is a note in the Ops Log, not a status). A plain error
- * toast would leave the operator hunting for the Ops Log tab; this dialog shows
- * the server's own message, takes the reason the cancellation no longer stands,
- * withdraws it, and retries the same assign — one decision, one click.
+ * The server refuses to give a driver a cancelled order: one whose status is
+ * Cancelled, or one with a cancellation still standing in its Ops Log. A plain
+ * error toast would leave the operator hunting for the way out; this dialog
+ * shows the server's own message, takes the reason the order goes ahead, reopens
+ * it and gives it the driver — one decision, one click.
  *
  * Mounted in app/providers.tsx above TasksProvider and AlertsProvider, so every
  * page that assigns through useTaskActions gets it. Outside the provider (unit
@@ -17,10 +17,13 @@ import type { ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button, Modal, Textarea } from '@/ui';
 import { ApiError, api } from '@/lib/api';
+import type { ConsignmentDto } from '@/lib/api';
 import { useToast } from '@/components/Toast';
-import { opsLogKey } from '@/features/opsLog/useOpsLog';
+import { statusLabel } from '@/domain/status';
+import type { TaskStatus } from '@/domain/status';
+import { refreshOrders } from '@/store/refreshOrders';
 
-/** The server's error code for an assign refused because a cancellation stands. */
+/** The server's error code for an assign refused because the order is cancelled. */
 export const CANCELLATION_ON_FILE = 'CANCELLATION_ON_FILE';
 
 const MIN_REASON = 3;
@@ -43,6 +46,28 @@ const ReinstateAssignContext = createContext<ReinstateAssignApi>(NOOP);
 
 export function useReinstateAssign(): ReinstateAssignApi {
   return useContext(ReinstateAssignContext);
+}
+
+/**
+ * Reopens a Cancelled order with its driver, in one move: withdrawing first and
+ * assigning second would leave it reopened with no driver if the assign failed,
+ * and a collected order cannot be assigned at all. The server withdraws any
+ * standing cancellation with it. Goods already collected are not collected again.
+ */
+async function reopenWithDriver(order: ConsignmentDto, driverId: string, reason: string): Promise<TaskStatus> {
+  const collected = order.pickedUpAt != null || (order.proofs ?? []).some((p) => p.leg === 'PICKUP');
+  const status: TaskStatus = collected ? 'PICKED_UP' : 'ASSIGNED';
+  const result = await api.overrideStatus({
+    consignmentIds: [order.id],
+    status,
+    reason,
+    driverId,
+    driverForAll: true,
+  });
+  // One order, but still a 200 with a list: a refusal is in `failed`.
+  const refused = result.failed[0];
+  if (refused) throw new Error(refused.message);
+  return status;
 }
 
 function messageOf(e: unknown): string {
@@ -84,6 +109,16 @@ export function ReinstateAssignProvider({ children }: { children: ReactNode }) {
     setError(null);
     let withdrew = false;
     try {
+      // Read fresh: the refusal says neither which kind of cancelled this is nor
+      // whether the goods were collected, and someone may have reinstated it since.
+      const order = await api.getConsignment(consignmentId);
+      if (order.status === 'CANCELLED') {
+        const status = await reopenWithDriver(order, driverId, trimmed);
+        setPending(null);
+        setReason('');
+        flash(`Order reinstated as ${statusLabel(status)} — driver assigned`);
+        return;
+      }
       // Look the standing cancellation up fresh: the id is not in the refusal,
       // and someone may have reinstated it since. None standing → just retry.
       const log = await api.listOpsNotes(consignmentId);
@@ -108,9 +143,7 @@ export function ReinstateAssignProvider({ children }: { children: ReactNode }) {
     } finally {
       setBusy(false);
       // Settle either way: a withdraw may have landed even if the assign did not.
-      void qc.invalidateQueries({ queryKey: ['consignments'] });
-      void qc.invalidateQueries({ queryKey: ['drivers'] });
-      void qc.invalidateQueries({ queryKey: opsLogKey(consignmentId) });
+      refreshOrders(qc);
     }
   };
 
@@ -120,7 +153,7 @@ export function ReinstateAssignProvider({ children }: { children: ReactNode }) {
       <Modal
         open={pending !== null}
         onClose={close}
-        title="Cancelled by customer"
+        title="This order is cancelled"
         width={480}
         footer={
           <>
@@ -138,8 +171,9 @@ export function ReinstateAssignProvider({ children }: { children: ReactNode }) {
             {pending?.message}
           </div>
           <p className="text-[12.5px] text-muted-foreground">
-            Reinstating withdraws the cancellation in the Ops Log, signed with your name and the
-            reason below, then assigns the driver.
+            Reinstating reopens the order and gives it to the driver, signed with your name and the
+            reason below. If the goods were already collected it goes back to Picked Up. A
+            cancellation in the Ops Log is withdrawn.
           </p>
           <label className="flex flex-col gap-1">
             <span className="text-xs font-medium text-muted-foreground">Why is the order going ahead?</span>

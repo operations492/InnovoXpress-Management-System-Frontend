@@ -1,8 +1,9 @@
 import { useMap } from 'react-leaflet';
 import { Avatar, Badge, Button, Icon, IconButton, StatusChip } from '@/ui';
 import { formatInZone } from '@/domain/businessTime';
+import { mainNumber, secondNumber } from '@/domain/format';
 import type { TaskStatus } from '@/domain/status';
-import { isEditable } from '@/domain/status';
+import { canAssignDriver } from '@/domain/status';
 import type { MapPinDto } from '@/lib/api';
 import { endAddress, endCoords, otherEnd, type PlotEnd } from '../state/mapView';
 
@@ -106,9 +107,10 @@ export function TaskWidget({
   driverPhotoUrl,
 }: TaskWidgetProps) {
   const others = siblings.filter((s) => s.id !== pin.id);
-  // The API refuses edits once a run has started, so the button is hidden
-  // rather than offered and then rejected with a 409.
-  const editable = isEditable(pin.status as TaskStatus);
+  // A Failed order can have no driver and still not be waiting for one: it is
+  // restarted, not assigned. A Cancelled one is let through, and the server's
+  // refusal opens Reinstate & assign.
+  const assignable = !pin.driver && canAssignDriver(pin.status as TaskStatus);
 
   // Portalled to document.body, but React context crosses portals, so the map
   // this widget belongs to is still in reach for "show the other end".
@@ -181,10 +183,11 @@ export function TaskWidget({
               <button
                 key={o.id}
                 type="button"
+                title={secondNumber(o) ?? undefined}
                 onClick={() => onSelectSibling(o.id)}
                 className="max-w-full truncate rounded-md border px-1.5 py-0.5 font-mono text-[10px] text-foreground hover:bg-muted max-md:min-h-9 max-md:px-2.5"
               >
-                {o.orderNo}
+                {mainNumber(o)}
               </button>
             ))}
           </div>
@@ -195,12 +198,10 @@ export function TaskWidget({
         <Button size="sm" variant="utility" onClick={() => onView(pin.id)}>
           View Task
         </Button>
-        {editable ? (
-          <Button size="sm" variant="utility" onClick={() => onEdit(pin.id)}>
-            Edit Task
-          </Button>
-        ) : null}
-        {!pin.driver && (
+        <Button size="sm" variant="utility" onClick={() => onEdit(pin.id)}>
+          Edit Task
+        </Button>
+        {assignable && (
           <Button size="sm" variant="primary" onClick={() => onAssign(pin.id)}>
             Assign Driver
           </Button>

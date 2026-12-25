@@ -23,6 +23,7 @@ import { DriverLocationModal } from '../DriverLocationModal';
 const task = {
   id: 'c1',
   orderNo: 'APE-20261207-0003',
+  externalId: 'PO-1001',
   driver: 'Abdullah Khan',
   driverId: 'd1',
   dispatchLat: 43.6,
@@ -35,6 +36,7 @@ describe('DriverLocationModal centre buttons', () => {
   it('keeps Recentre and adds Driver / Pickup / Drop-off, greying out a point with no location', () => {
     current = { latest };
     render(<DriverLocationModal open task={task} onClose={() => {}} />);
+    expect(screen.getByRole('dialog', { name: /^Driver live location — PO-1001\s*APE-20261207-0003$/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Recentre' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Driver' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Pickup' })).toBeEnabled();

@@ -5,9 +5,28 @@
  * Client manifests are messy: title rows above the header, a blank spacer, a "TOTAL" row at the
  * bottom, units written into the street line. Each step here tolerates one of those.
  */
-import { fieldForHeader, type ImportFieldKey } from './importFields';
+import {
+  LEARNED_LATER,
+  SKIP_COLUMN_HINT,
+  TIME_FIELDS,
+  fieldForHeader,
+  normaliseHeader,
+  type ImportFieldKey,
+  type TimeField,
+} from './importFields';
+import { parseTimeCell, type ImportInstants } from './importTimes';
 
 export type Grid = string[][];
+
+/**
+ * A read sheet: `exact` holds, in the same positions, what the grid's text hides — the moment in a real
+ * Excel date or time cell, and the error ("#N/A") in a cell that would look empty.
+ */
+export interface SheetCells {
+  grid: Grid;
+  /** '' (or nothing) everywhere else. */
+  exact: Grid;
+}
 
 /** One entry per column: the field that column feeds, or null to ignore it. */
 export type Mapping = (ImportFieldKey | null)[];
@@ -29,7 +48,12 @@ export interface Pin {
   lng: number;
 }
 
-/** Settings chosen once for the whole file. Times are ISO strings. */
+export interface ServiceLevelRef {
+  id: string;
+  name: string;
+}
+
+/** Settings chosen once for the whole file. */
 export interface FileDefaults {
   clientId: string;
   customerName: string;
@@ -43,11 +67,9 @@ export interface FileDefaults {
     lat: number;
     lng: number;
   };
-  pickupAfter: string;
-  pickupBefore: string;
-  deliverAfter: string;
-  deliverBefore: string;
+  /** For rows whose own service level cell is empty. */
   serviceLevelId?: string | null;
+  serviceLevels: ServiceLevelRef[];
 }
 
 /**
@@ -92,38 +114,65 @@ export interface CreateOrderPayload {
 // ---------------------------------------------------------------------------------------------------
 
 /**
- * The first row (within `maxScan`) whose cells name at least two distinct known fields, or -1.
- * Two, not one, so a title like "Notes" or "Reference: X" above the table is not mistaken for it.
+ * The row (within `maxScan`) whose cells name the most distinct known fields — at least two — or -1.
+ * Two, not one, so a title like "Notes" or "Reference: X" above the table is not mistaken for it; the
+ * most, not the first, so a "Service: | Express | PO Number: | 4512" line above it is not either.
+ *
+ * A row naming the receiver or the address beats any that names neither, however many that names: the
+ * second line of a two-line header ("Ready time | Pickup before | …"), or an item summary under a short table.
  */
 export function findHeaderRow(grid: Grid, maxScan = 15): number {
   const limit = Math.min(grid.length, maxScan);
+  let best = -1;
+  let most = 1;
+  let bestIsTable = false;
   for (let i = 0; i < limit; i++) {
     const fields = new Set<ImportFieldKey>();
     for (const cell of grid[i] ?? []) {
       const f = fieldForHeader(cell ?? '');
       if (f) fields.add(f);
     }
-    if (fields.size >= 2) return i;
+    const isTable = fields.has('receiverName') || fields.has('address');
+    if (fields.size > 1 && (isTable === bestIsTable ? fields.size > most : isTable)) {
+      best = i;
+      most = fields.size;
+      bestIsTable = isTable;
+    }
   }
-  return -1;
-}
-
-/** Guess each column's field from its header. Each field is used once: the first column wins. */
-export function autoMatch(headers: string[]): Mapping {
-  const used = new Set<ImportFieldKey>();
-  return headers.map((h) => {
-    const f = fieldForHeader(h ?? '');
-    if (!f || used.has(f)) return null;
-    used.add(f);
-    return f;
-  });
+  return best;
 }
 
 /**
- * The data rows under `headerRow`, keyed by field. Drops rows that are entirely blank, and rows with
- * neither a receiver name nor an address — which is what a "TOTAL" summary row looks like.
+ * Guess each column's field from its header. Each field is used once: the first column wins. Names the
+ * import learned later come second, so a file with "PO Number" and "Order No" still matches Order No.
  */
-export function extractRows(grid: Grid, headerRow: number, mapping: Mapping): ImportRow[] {
+export function autoMatch(headers: string[]): Mapping {
+  const used = new Set<ImportFieldKey>();
+  const out: Mapping = headers.map(() => null);
+  for (const later of [false, true]) {
+    headers.forEach((h, i) => {
+      const f = fieldForHeader(h ?? '');
+      if (!f || used.has(f) || LEARNED_LATER.has(normaliseHeader(h)) !== later) return;
+      used.add(f);
+      out[i] = f;
+    });
+  }
+  return out;
+}
+
+/** How a formula that failed shows itself: "#N/A", "#VALUE!", "#NAME?". Not "#1042", as some clients write a number. */
+const EXCEL_ERROR_RE = /^#(?:N\/A|GETTING_DATA|[A-Z][A-Z0-9_/]*[!?])$/i;
+
+const isTimeField = (f: ImportFieldKey): f is TimeField => (TIME_FIELDS as readonly string[]).includes(f);
+
+/**
+ * The data rows under `headerRow`, keyed by field. Drops rows that are entirely blank, and rows with
+ * neither a receiver name nor an address — which is what a "TOTAL" summary row looks like. The times and
+ * the service level take the `exact` cell when there is one: a real date shown as "12/11/26" is not
+ * ambiguous, and a failed lookup ("#N/A") is not the empty cell that means "use the standard one".
+ * The External ID takes only the error: anything else is the number exactly as the cell shows it.
+ */
+export function extractRows(grid: Grid, headerRow: number, mapping: Mapping, exact: Grid = []): ImportRow[] {
   const rows: ImportRow[] = [];
   for (let i = headerRow + 1; i < grid.length; i++) {
     const cells = grid[i] ?? [];
@@ -132,7 +181,10 @@ export function extractRows(grid: Grid, headerRow: number, mapping: Mapping): Im
     const values: Partial<Record<ImportFieldKey, string>> = {};
     mapping.forEach((field, col) => {
       if (!field) return;
-      const v = (cells[col] ?? '').trim();
+      const hidden = exact[i]?.[col] ?? '';
+      const readsExact =
+        isTimeField(field) || field === 'serviceLevel' || (field === 'externalId' && EXCEL_ERROR_RE.test(hidden));
+      const v = ((readsExact && hidden) || (cells[col] ?? '')).trim();
       // A field mapped twice by hand keeps its first non-empty value.
       if (v && values[field] === undefined) values[field] = v;
     });
@@ -141,6 +193,31 @@ export function extractRows(grid: Grid, headerRow: number, mapping: Mapping): Im
     rows.push({ sourceRow: i + 1, values });
   }
   return rows;
+}
+
+/** In a normalised header: "duedate", "deliverydatetime" — not "updatedby". */
+const NAMES_A_DATE = /(?<!up)date(?!d)/;
+
+/**
+ * Headers of the unmatched columns that may hold the other half of a time: one that names a date, or a
+ * second one for a time whose column is already chosen. A field reads one column, so of "Due date" and
+ * "Due time" one is lost. Empty when no time in the file is missing its date or its hour.
+ */
+export function unreadTimeColumns({ grid, exact }: SheetCells, headerRow: number, mapping: Mapping): string[] {
+  const unread = (grid[headerRow] ?? []).filter((header, i) => {
+    if (mapping[i]) return false;
+    const field = fieldForHeader(header);
+    const second = field !== null && isTimeField(field) && mapping.includes(field);
+    return second || NAMES_A_DATE.test(normaliseHeader(header));
+  });
+  if (!unread.length) return [];
+
+  const isHalf = (text: string | undefined) => {
+    const cell = text ? parseTimeCell(text) : 'unreadable';
+    return typeof cell === 'object' && !(cell.date && cell.time);
+  };
+  const lost = extractRows(grid, headerRow, mapping, exact).some((r) => TIME_FIELDS.some((f) => isHalf(r.values[f])));
+  return lost ? unread : [];
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -163,13 +240,30 @@ export function parseWeight(s: string | undefined): number | null {
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
+/** A long number as Excel shows it, its last digits gone: "7.02321E+15". */
+const CUT_NUMBER_RE = /^\d(?:\.\d+)?E\+\d+$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const levelKey = (s: string) => s.toLowerCase().replace(/\s+/g, '');
+
+/**
+ * The service level a cell names, ignoring capitals and spaces, or null. Names are unique only as
+ * written, so two levels that differ by a capital match only when the cell spells one of them exactly.
+ */
+export function matchServiceLevel(text: string, levels: ServiceLevelRef[]): ServiceLevelRef | null {
+  const exact = levels.find((l) => l.name === text.trim());
+  if (exact) return exact;
+  const key = levelKey(text);
+  const alike = levels.filter((l) => levelKey(l.name) === key);
+  return alike.length === 1 ? alike[0]! : null;
+}
 
 /**
  * Human-readable problems with one row; empty when it can be imported. "City is missing" is only
  * judged once the address lookup has finished (`pin !== undefined`), because the lookup fills it.
+ * The row's times are judged on their own, by `resolveRowTimes`.
  */
-export function validateRow(row: ImportRow, pin?: Pin | null): string[] {
+export function validateRow(row: ImportRow, pin?: Pin | null, levels: ServiceLevelRef[] = []): string[] {
   const v = row.values;
   const problems: string[] = [];
   if (!v.receiverName) problems.push('Receiver name is missing');
@@ -183,16 +277,28 @@ export function validateRow(row: ImportRow, pin?: Pin | null): string[] {
   if (v.email !== undefined && !EMAIL_RE.test(v.email)) {
     problems.push(`Email doesn't look valid (got "${v.email}")`);
   }
+  if (v.externalId !== undefined && CUT_NUMBER_RE.test(v.externalId)) {
+    problems.push(
+      `External ID was cut short by Excel (got "${v.externalId}"). Format that column as Text in Excel and enter the numbers again`,
+    );
+  }
+  // It becomes the order's main number and barcode.
+  if (v.externalId !== undefined && EXCEL_ERROR_RE.test(v.externalId)) {
+    problems.push(`External ID can't be read (got "${v.externalId}"). Correct that cell in Excel, or leave it empty`);
+  }
+  if (v.serviceLevel !== undefined && !matchServiceLevel(v.serviceLevel, levels)) {
+    problems.push(`Service level "${v.serviceLevel}" doesn't match one in the system. ${SKIP_COLUMN_HINT}`);
+  }
   if (pin !== undefined && !v.city && !pin?.city) problems.push('City is missing');
   return problems;
 }
 
-/** Indices into `rows` whose External ID (trimmed, case-insensitive) appears more than once. */
+/** Indices into `rows` whose External ID (trimmed, case-insensitive) appears more than once. An error is no ID. */
 export function duplicateExternalIds(rows: ImportRow[]): Set<number> {
   const byId = new Map<string, number[]>();
   rows.forEach((r, i) => {
     const id = (r.values.externalId ?? '').trim().toLowerCase();
-    if (!id) return;
+    if (!id || EXCEL_ERROR_RE.test(id)) return;
     const list = byId.get(id);
     if (list) list.push(i);
     else byId.set(id, [i]);
@@ -302,9 +408,14 @@ function compact<T extends Record<string, string | number | undefined | null>>(
 /**
  * One row as the create body. The sender is the file's pickup. The receiver's text comes from the
  * sheet where it has it — the operator's data wins — and from the lookup's pin where it does not;
- * the coordinate always comes from the pin.
+ * the coordinate always comes from the pin. `times` are the row's own, from `resolveRowTimes`.
  */
-export function buildPayload(row: ImportRow, d: FileDefaults, pin: Pin | null): CreateOrderPayload {
+export function buildPayload(
+  row: ImportRow,
+  d: FileDefaults,
+  pin: Pin | null,
+  times: ImportInstants,
+): CreateOrderPayload {
   const v = row.values;
   const p = d.pickup;
 
@@ -344,15 +455,16 @@ export function buildPayload(row: ImportRow, d: FileDefaults, pin: Pin | null): 
     ...compact({ weightLb: weightLb ?? undefined, barcode: v.itemReference }),
   };
 
+  const level = v.serviceLevel === undefined ? null : matchServiceLevel(v.serviceLevel, d.serviceLevels);
+  // The level sets the price: never create the order quietly without the one the file asked for.
+  if (v.serviceLevel !== undefined && !level) throw new Error(`Service level "${v.serviceLevel}" is no longer offered`);
+
   return {
     clientId: d.clientId,
-    ...compact({ clientReference: v.externalId, serviceLevelId: d.serviceLevelId }),
+    ...compact({ clientReference: v.externalId, serviceLevelId: level?.id ?? d.serviceLevelId }),
     sender,
     receiver,
-    pickupAfter: d.pickupAfter,
-    pickupBefore: d.pickupBefore,
-    deliverAfter: d.deliverAfter,
-    deliverBefore: d.deliverBefore,
+    ...times,
     items: [item],
   };
 }

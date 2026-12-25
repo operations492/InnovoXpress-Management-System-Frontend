@@ -17,10 +17,11 @@ import type { ColumnDef } from '@/ui';
 import { api } from '@/lib/api';
 import type { SummaryRow } from '@/domain/mappers';
 import { summaryToTask } from '@/domain/mappers';
-import { dash } from '@/domain/format';
+import { dash, mainNumber } from '@/domain/format';
 import { STATUS_META, TASK_STATUSES } from '@/domain/status';
 import type { Task } from '@/domain/types';
 import { useDrivers } from '../hooks/useDrivers';
+import { SecondNumber } from './taskColumns';
 import { useClients } from '@/store/TasksProvider';
 import {
   ALL,
@@ -116,9 +117,12 @@ export function SearchPanel({ onView }: SearchPanelProps) {
       header: 'Consignment No',
       // The click still carries the real id; only the label is the readable one.
       render: (t) => (
-        <button className="ix-reset-btn text-primary" onClick={() => onView(t.id)}>
-          {t.orderNo || t.id}
-        </button>
+        <>
+          <button className="ix-reset-btn text-primary" onClick={() => onView(t.id)}>
+            {mainNumber(t) || t.id}
+          </button>
+          <SecondNumber order={t} />
+        </>
       ),
     },
     { key: 'merchant', header: 'Merchant', render: (t) => dash(t.merchant) },

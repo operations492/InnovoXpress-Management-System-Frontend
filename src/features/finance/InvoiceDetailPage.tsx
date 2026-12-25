@@ -16,6 +16,7 @@ import { cn } from '@/lib/utils';
 import { useToast } from '@/components/Toast';
 import {
   api,
+  ApiError,
   type InvoiceDetailDto,
   type InvoiceLineDto,
   type InvoiceStatusDto,
@@ -23,6 +24,7 @@ import {
 } from '@/lib/api';
 import { useAuth } from '@/state/AuthProvider';
 import { businessClock, businessDate, formatInZone } from '@/domain/businessTime';
+import { statusLabel } from '@/domain/status';
 import { signedMoney } from '@/features/quotes/format';
 import { RANGES, rangeFor, type RangeKey } from './dateRanges';
 import { InvoicePricePanel } from './components/InvoicePricePanel';
@@ -40,6 +42,7 @@ import {
 import { useJobPricing } from './hooks/useJobPricing';
 import { WaitBreakdown, combinedWait } from './components/WaitBreakdown';
 import { priceChangesOf, repricedNote } from './priceChanges';
+import { movedOffDelivered } from './movedOffDelivered';
 
 /*
  * One invoice: a summary strip (who is billed, its dates, what is on it and
@@ -154,6 +157,16 @@ export function InvoiceDetailPage() {
   };
   const failed = (e: Error) => flash(e.message);
   /*
+   * The order may have been moved off Delivered since this page loaded. Read
+   * the invoice again then, so the job is marked and stops offering a new price.
+   */
+  const priceRefused = (e: Error) => {
+    failed(e);
+    if (e instanceof ApiError && e.code === 'JOB_NOT_DELIVERED') {
+      void qc.invalidateQueries({ queryKey: ['invoice', invoiceId] });
+    }
+  };
+  /*
    * A job's price moved (hand edit, Reprice, a card/quote switch or a quote
    * version picked): its price
    * history may have a new row, and the quote-vs-invoice report reads the
@@ -214,6 +227,21 @@ export function InvoiceDetailPage() {
     onError: failed,
   });
 
+  /*
+   * Approve & lock. The invoice is read again first: dispatch may have moved an
+   * order since this page loaded, the server allows the approval all the same,
+   * and whoever approves has to be told.
+   */
+  const startApprove = useMutation({
+    mutationFn: () => invoice.refetch({ throwOnError: true }),
+    onSuccess: ({ data }) => {
+      if (!data) return;
+      if (priceChangesOf(data).length > 0 || data.lines.some(movedOffDelivered)) setConfirmApprove(true);
+      else approve.mutate();
+    },
+    onError: failed,
+  });
+
   const unapprove = useMutation({
     mutationFn: () => api.unapproveInvoice(invoiceId),
     onSuccess: (r) => landed(r, 'Un-approved — it is editable again'),
@@ -236,7 +264,7 @@ export function InvoiceDetailPage() {
       landed(r, repricedNote(r, lineId));
       priceMoved(r, lineId);
     },
-    onError: failed,
+    onError: priceRefused,
   });
 
   /** Admin only: charge one row of a quoted job from the rate card or the quote. */
@@ -258,7 +286,7 @@ export function InvoiceDetailPage() {
       landed(r, pickQuoteNote(r, vars.lineId, vars.quoteId));
       priceMoved(r, vars.lineId);
     },
-    onError: failed,
+    onError: priceRefused,
   });
 
   /*
@@ -342,6 +370,9 @@ export function InvoiceDetailPage() {
   // Quoted prices that differ from the rate card: approving them is a
   // decision, so they are put in front of whoever approves.
   const changes = priceChangesOf(inv);
+  // Orders moved off Delivered since they were invoiced: still charged here,
+  // which is allowed, but not without whoever approves being told.
+  const moved = inv.lines.filter(movedOffDelivered);
   const qs = inv.quoteSummary;
   // A quoted job has a card price only if the card matched it; any other job
   // only if it was priced on a card at all.
@@ -454,8 +485,8 @@ export function InvoiceDetailPage() {
               variant="primary"
               size="md"
               leadingIcon={<Icon name="check" size={15} />}
-              disabled={approve.isPending || !hasLines}
-              onClick={() => (changes.length > 0 ? setConfirmApprove(true) : approve.mutate())}
+              disabled={startApprove.isPending || approve.isPending || !hasLines}
+              onClick={() => startApprove.mutate()}
             >
               Approve &amp; lock
             </Button>
@@ -805,7 +836,13 @@ export function InvoiceDetailPage() {
 
       <ConfirmDialog
         open={confirmApprove}
-        title="Approve with price changes?"
+        title={
+          moved.length === 0
+            ? 'Approve with price changes?'
+            : changes.length === 0
+              ? 'Approve with jobs no longer Delivered?'
+              : 'Approve this invoice?'
+        }
         confirmLabel="Approve invoice"
         busy={approve.isPending}
         onCancel={() => setConfirmApprove(false)}
@@ -814,16 +851,37 @@ export function InvoiceDetailPage() {
         }
         body={
           <div className="flex flex-col gap-2">
-            <ul className="flex max-h-[280px] flex-col gap-1 overflow-auto text-[12px]">
-              {changes.map((c, i) => (
-                <li key={`${c.orderNo}-${c.label}-${i}`}>
-                  {`${c.orderNo} · ${c.label}: rate card ${c.card === null ? 'none' : money(c.card)} → charged ${money(c.charged)} — ${c.reason}`}
-                </li>
-              ))}
-            </ul>
-            <p className="text-[12px] font-medium">
-              Total vs rate card: {signedMoney(qs.deltaVsCard)}
-            </p>
+            {moved.length > 0 && (
+              <>
+                <p className="text-[12px] font-medium">
+                  {moved.length === 1
+                    ? '1 job is no longer Delivered. It stays on the invoice at its price:'
+                    : `${moved.length} jobs are no longer Delivered. They stay on the invoice at their prices:`}
+                </p>
+                <ul className="flex max-h-[280px] flex-col gap-1 overflow-auto text-[12px]">
+                  {moved.map((l) => (
+                    <li key={l.id}>
+                      {`${l.consignment.orderNo} · now ${statusLabel(l.consignment.status)} · ${money(l.grandTotal)}`}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {changes.length > 0 && (
+              <>
+                {moved.length > 0 && <p className="text-[12px] font-medium">Price changes:</p>}
+                <ul className="flex max-h-[280px] flex-col gap-1 overflow-auto text-[12px]">
+                  {changes.map((c, i) => (
+                    <li key={`${c.orderNo}-${c.label}-${i}`}>
+                      {`${c.orderNo} · ${c.label}: rate card ${c.card === null ? 'none' : money(c.card)} → charged ${money(c.charged)} — ${c.reason}`}
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-[12px] font-medium">
+                  Total vs rate card: {signedMoney(qs.deltaVsCard)}
+                </p>
+              </>
+            )}
           </div>
         }
       />
@@ -840,11 +898,18 @@ export function InvoiceDetailPage() {
         body={
           <div className="flex flex-col gap-2 text-[12px]">
             <p>
-              Every job on this invoice is priced from the rate card, as if it had no quote.
+              Every {moved.length > 0 ? 'Delivered job' : 'job'} on this invoice is priced from the rate card, as if it had no quote.
               Quoted prices, typed prices and typed rates on those jobs are replaced; added price
               lines are kept.
             </p>
             <p>Jobs the rate card can&apos;t price are skipped and left as they are.</p>
+            {moved.length > 0 && (
+              <p>
+                {moved.length === 1
+                  ? '1 job is no longer Delivered and keeps its price.'
+                  : `${moved.length} jobs are no longer Delivered and keep their prices.`}
+              </p>
+            )}
             <p className="text-muted-foreground">
               A quote version can still be picked again on any job afterwards.
             </p>
@@ -1202,8 +1267,9 @@ function JobRow({
   // job is not quoted or the card has no price for it.
   const vsCard =
     l.priceSource === 'QUOTE' && l.cardGrandTotal !== null ? l.grandTotal - l.cardGrandTotal : null;
+  const moved = movedOffDelivered(l);
   const flagged =
-    l.priceSource === 'QUOTE' || l.edited || Boolean(l.quoteNote) || l.cardChanged;
+    moved || l.priceSource === 'QUOTE' || l.edited || Boolean(l.quoteNote) || l.cardChanged;
 
   return (
     <tr
@@ -1228,6 +1294,14 @@ function JobRow({
         <div className="font-mono font-semibold text-foreground">{c.orderNo}</div>
         {flagged && (
           <div className="mt-[5px] flex gap-[5px]">
+            {moved && (
+              <Chip
+                tone="danger"
+                title={`This order is now ${statusLabel(c.status)}. Its price is kept as invoiced.`}
+              >
+                No longer Delivered
+              </Chip>
+            )}
             {l.priceSource === 'QUOTE' && <Chip tone="sky">Quote</Chip>}
             {vsCard !== null && (
               <Chip
@@ -1241,7 +1315,7 @@ function JobRow({
             {l.cardChanged && (
               <Chip
                 tone="amber"
-                title="The rate card that prices this job is not the one it was priced from. Reprice to use the current card."
+                title={`The rate card that prices this job is not the one it was priced from.${moved ? '' : ' Reprice to use the current card.'}`}
               >
                 Card changed
               </Chip>

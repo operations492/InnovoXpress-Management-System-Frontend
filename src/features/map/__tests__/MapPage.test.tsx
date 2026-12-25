@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProviders } from '@/app/providers';
 import { queryClient } from '@/lib/queryClient';
@@ -95,6 +95,50 @@ const ASSIGNED = pin({
   driver: { id: 'd1', name: 'Ahsan Iqbal', colorIndex: 2 },
 });
 
+/** The full record behind the first pin, for the windows that need more than a pin. */
+const party = (line1: string, city: string) => ({
+  name: 'Sana Yousaf',
+  phone: null,
+  email: null,
+  line1,
+  province: 'ON',
+  city,
+  postcode: null,
+  lat: 31.47,
+  lng: 74.41,
+});
+
+const DETAIL = {
+  id: 'p1',
+  orderNo: 'DRZ-1',
+  clientReference: null,
+  client: { id: 'c1', name: 'Daraz', code: 'DRZ' },
+  driver: null,
+  status: 'UNASSIGNED',
+  statusLabel: 'Unassigned',
+  priority: 'NORMAL',
+  taskType: 'DELIVERY',
+  sender: party('1 Warehouse Way', 'Mississauga'),
+  receiver: party('88 Christie Street', 'Lahore'),
+  pickupAfter: '2026-08-18T07:00:00.000Z',
+  pickupBefore: '2026-08-18T08:00:00.000Z',
+  deliverAfter: '2026-08-18T08:00:00.000Z',
+  deliverBefore: '2026-08-18T09:00:00.000Z',
+  assignedAt: null,
+  pickedUpAt: null,
+  deliveredAt: null,
+  generalNote: null,
+  serviceLevel: null,
+  freightItem: null,
+  additionalServices: [],
+  items: [],
+  totals: { qty: 0, weightLb: 0, cubic: 0 },
+  proofs: [],
+  timeline: [],
+  createdAt: '2026-08-17T07:00:00.000Z',
+  updatedAt: '2026-08-17T07:00:00.000Z',
+};
+
 const DRIVERS = [
   {
     id: 'd1',
@@ -107,10 +151,10 @@ const DRIVERS = [
   },
 ];
 
-const json = (body: unknown) =>
+const json = (body: unknown, status = 200) =>
   Promise.resolve(
     new Response(JSON.stringify(body), {
-      status: 200,
+      status,
       headers: { 'Content-Type': 'application/json' },
     }),
   );
@@ -216,6 +260,54 @@ describe('MapPage', () => {
     expect(within(widget).getByText('Unassigned')).toBeInTheDocument();
     // Unassigned, so it offers assignment rather than an edit.
     expect(within(widget).getByRole('button', { name: 'Assign Driver' })).toBeInTheDocument();
+  });
+
+  it('changes the status of the clicked order, through the card', async () => {
+    const user = userEvent.setup();
+    const page = globalThis.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/api/consignments/override-status')) {
+          return json({
+            status: 'CANCELLED',
+            updated: ['p1'],
+            skipped: [],
+            failed: [],
+            counts: { requested: 1, updated: 1, skipped: 0, failed: 0 },
+          });
+        }
+        if (url.endsWith('/api/consignments/p1')) return json(DETAIL);
+        // The page's own reads as in every other test here. What only the card
+        // asks for (quotes, documents, notes) is not found, and it copes.
+        if (/\/api\/(auth|map|alerts)\b/.test(url)) return page(input, init);
+        return json({ error: { code: 'NOT_FOUND', message: url } }, 404);
+      }),
+    );
+    renderMap();
+
+    await user.click(await screen.findByText('88 Christie Street'));
+    await user.click(await screen.findByRole('button', { name: 'Edit Task' }));
+    await user.click(await screen.findByRole('button', { name: 'More' }));
+    // A checked click on purpose: an open dialog turns pointer events off for
+    // everything outside it, and a menu drawn there cannot be clicked at all.
+    await user.click(await screen.findByRole('button', { name: 'Change Status' }));
+
+    const win = await screen.findByRole('dialog', { name: 'Change status of DRZ-1' });
+    await user.click(within(win).getByRole('radio', { name: 'Cancelled' }));
+    await user.type(within(win).getByRole('textbox', { name: 'Reason' }), 'Customer cancelled');
+    await user.click(within(win).getByRole('button', { name: 'Change to Cancelled' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Change status/ })).toBeNull());
+    const calls = (globalThis.fetch as unknown as { mock: { calls: [unknown, RequestInit?][] } }).mock.calls;
+    const sent = calls.filter(([url]) => String(url).endsWith('/override-status'));
+    expect(sent).toHaveLength(1);
+    expect(JSON.parse(String(sent[0][1]?.body))).toMatchObject({
+      consignmentIds: ['p1'],
+      status: 'CANCELLED',
+      reason: 'Customer cancelled',
+    });
   });
 
   it('shows the driver roster with its task count', async () => {

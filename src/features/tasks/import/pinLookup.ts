@@ -1,28 +1,50 @@
 /**
- * Looks up a pin for each row, ONE AT A TIME.
+ * Address → pin for the Excel import, at the speed TomTom allows.
  *
- * Measured on a real 36-row manifest: four lookups in parallel drew HTTP 429
- * from TomTom, so the queue is strictly sequential with a short gap between
- * requests. It uses the address-only `geocodeAddress` rather than the fuzzy
- * picker search, which pinned several stops to the street's centroid.
+ * One request starts every 220 ms and they may overlap (measured: 20 of 20
+ * answered). A burst does not work: four at once drew HTTP 429. It uses the
+ * address-only `geocodeAddress` rather than the fuzzy picker search, which
+ * pinned several stops to the street's centroid.
  *
- *  - 429 → back off 1 s, 2 s, 4 s and retry (at most 3 retries);
- *  - any other failure, including a request still unanswered after 10 s → retry once after 1 s;
- *  - still failing → no pin (not cached, so a later run may still find it).
+ * The pace, the answers and the requests in progress belong to the page, not to
+ * a window: the Review step and the background lookups of orders already created
+ * (pinBacklog.ts) run side by side without asking twice or going any faster.
  *
- * A lookup that simply finds nothing is an answer (`null`) and is cached by
- * query text for the life of the dialog, as is every pin found, so stepping
- * back to Match and forward again does not pay for the same addresses twice.
+ *  - 429 → everybody pauses 1 s, then 2 s, then 4 s; a 429 after that is a failure;
+ *  - any other failure, including no answer within 10 s → once more after 1 s;
+ *  - still nothing → 'failed', which is NOT "no match" and is never remembered,
+ *    so Retry can still find it.
+ *
+ * Browsers slow the timers of a hidden tab, in the end to one a minute, and an
+ * import is just the moment to go and do something else. A worker's timers keep
+ * their time, so a hidden tab waits on those.
  */
 import { GeocodeHttpError, geocodeAddress } from '@/lib/geocode';
 import type { AddressSuggestion } from '@/lib/geocode';
 import type { Pin } from './parseSheet';
 
-const GAP_MS = 250;
+const START_EVERY_MS = 220;
 const BACKOFF_429_MS = [1000, 2000, 4000];
 const RETRY_OTHER_MS = 1000;
-/** One hung request must not stall the whole queue; a timeout counts as an ordinary failure. */
+/** One hung request must not stall the rest; a timeout counts as an ordinary failure. */
 const REQUEST_TIMEOUT_MS = 10_000;
+/** A slow TomTom must not pile up requests without end. */
+const MAX_OPEN = 10;
+/** This many failures in a row: TomTom is down or the day's quota is spent, so stop asking. */
+const GIVE_UP_AFTER = 5;
+
+/** null = TomTom answered and nothing matches; 'failed' = it never gave an answer. */
+export type PinAnswer = Pin | null | 'failed';
+
+const answers = new Map<string, Pin | null>();
+const asking = new Map<string, Promise<PinAnswer>>();
+/** Moments on the page's own clock: the computer's may be set back while lookups run. */
+let nextStart = 0;
+let pausedUntil = 0;
+/** 429 pauses since TomTom last answered. Shared: the limit is on the key, not on one address. */
+let pauses = 0;
+
+const now = () => performance.now();
 
 export const pinFromSuggestion = (s: AddressSuggestion): Pin => ({
   line1: s.line1,
@@ -33,89 +55,124 @@ export const pinFromSuggestion = (s: AddressSuggestion): Pin => ({
   lng: s.lng,
 });
 
-class Aborted extends Error {}
+const CLOCK = 'onmessage = (e) => setTimeout(() => postMessage(e.data[0]), e.data[1])';
+let clock: Worker | undefined;
+let sleeps = 0;
 
-function wait(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal.aborted) return resolve();
-    const t = window.setTimeout(resolve, ms);
-    signal.addEventListener(
-      'abort',
-      () => {
-        window.clearTimeout(t);
-        resolve();
-      },
-      { once: true },
-    );
+/** On time in a hidden tab too. The page's own timer always runs beside the worker's: whichever is first. */
+export const sleep = (ms: number) =>
+  new Promise<void>((resolve) => {
+    window.setTimeout(resolve, ms);
+    if (!document.hidden || typeof Worker === 'undefined') return;
+    const worker = (clock ??= new Worker(URL.createObjectURL(new Blob([CLOCK]))));
+    const id = ++sleeps;
+    worker.addEventListener('message', function rang(e: MessageEvent<number>) {
+      if (e.data !== id) return;
+      worker.removeEventListener('message', rang);
+      resolve();
+    });
+    worker.postMessage([id, ms]);
   });
+
+/** Waits for this page's next start slot. Re-checked on waking, because a 429 may have moved it. */
+async function takeTurn(): Promise<void> {
+  for (let left = nextStart - now(); left > 0; left = nextStart - now()) await sleep(left);
+  nextStart = now() + START_EVERY_MS;
 }
 
-async function lookupOne(query: string, signal: AbortSignal, cache: Map<string, Pin | null>): Promise<Pin | null> {
-  const q = query.trim();
-  if (!q) return null;
-  const hit = cache.get(q);
-  if (hit !== undefined) return hit;
-
-  let throttled = 0;
+/** One address, retries included. The caller has already taken the first turn. Never rejects. */
+async function ask(q: string): Promise<PinAnswer> {
   let otherFailures = 0;
   for (;;) {
     try {
-      const found = await geocodeAddress(q, AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]));
+      const found = await geocodeAddress(q, AbortSignal.timeout(REQUEST_TIMEOUT_MS));
       const pin = found ? pinFromSuggestion(found) : null;
-      cache.set(q, pin);
+      answers.set(q, pin);
+      pauses = 0;
       return pin;
     } catch (e) {
-      // Only the dialog's own signal means stop. A timeout (TimeoutError) is
-      // just a failed lookup: retried once below, then no pin.
-      if (signal.aborted) throw new Aborted();
-      let delay: number | null = null;
       if (e instanceof GeocodeHttpError && e.status === 429) {
-        if (throttled < BACKOFF_429_MS.length) delay = BACKOFF_429_MS[throttled++]!;
-      } else if (otherFailures++ === 0) {
-        delay = RETRY_OTHER_MS;
+        // Requests already on their way when the first 429 landed join that pause.
+        if (now() >= pausedUntil) {
+          const pause = BACKOFF_429_MS[pauses];
+          if (pause === undefined) return 'failed';
+          pauses += 1;
+          pausedUntil = now() + pause;
+          nextStart = Math.max(nextStart, pausedUntil);
+        }
+      } else {
+        if (otherFailures++ > 0) return 'failed';
+        await sleep(RETRY_OTHER_MS);
       }
-      if (delay === null) return null;
-      await wait(delay, signal);
-      if (signal.aborted) throw new Aborted();
+      await takeTurn();
     }
   }
 }
 
+/** A remembered answer for a query, if there is one (undefined = not looked up yet). */
+export function cachedPin(query: string): Pin | null | undefined {
+  const q = query.trim();
+  return q ? answers.get(q) : null;
+}
+
+/** The answer already here, the request already on its way, or a new one. */
+function pinFor(q: string): Promise<PinAnswer> {
+  const known = cachedPin(q);
+  if (known !== undefined) return Promise.resolve(known);
+  let p = asking.get(q);
+  if (!p) {
+    p = ask(q).finally(() => asking.delete(q));
+    asking.set(q, p);
+  }
+  return p;
+}
+
 /**
- * Runs every job in order, reporting each answer as it lands. Resolves when
- * all are done or the signal aborts; never rejects.
+ * Looks up every job, reporting each answer as it lands. Never rejects. Resolves
+ * to false when it gave up (the jobs left over are reported 'failed'), else true.
+ * An abort stops new requests; the few already on their way finish and are remembered.
+ *
+ * Jobs with the same address are one lookup, and one failure: counted per row, a
+ * few parcels for one dock would look like an outage.
  */
 export async function runPinLookups(
   jobs: Array<{ key: number; query: string }>,
   signal: AbortSignal,
-  cache: Map<string, Pin | null>,
-  onResult: (key: number, pin: Pin | null) => void,
-): Promise<void> {
-  let calledProvider = false;
-  for (const job of jobs) {
-    if (signal.aborted) return;
-    const q = job.query.trim();
-    const needsCall = q !== '' && !cache.has(q);
-    // Space out real requests only; cached and empty queries answer at once.
-    if (needsCall && calledProvider) {
-      await wait(GAP_MS, signal);
-      if (signal.aborted) return;
-    }
-    try {
-      const pin = await lookupOne(job.query, signal, cache);
-      if (needsCall) calledProvider = true;
-      if (!signal.aborted) onResult(job.key, pin);
-    } catch (e) {
-      if (signal.aborted || e instanceof Aborted) return;
-      // Anything unexpected: no pin, and keep going — a stuck row would hold Create back forever.
-      onResult(job.key, null);
-    }
+  onResult: (key: number, answer: PinAnswer) => void,
+): Promise<boolean> {
+  const keysOf = new Map<string, number[]>();
+  for (const { key, query } of jobs) {
+    const q = query.trim();
+    const same = keysOf.get(q);
+    if (same) same.push(key);
+    else keysOf.set(q, [key]);
   }
-}
-
-/** A cached answer for a query, if one exists (undefined = not looked up yet). */
-export function cachedPin(query: string, cache: Map<string, Pin | null>): Pin | null | undefined {
-  const q = query.trim();
-  if (!q) return null;
-  return cache.get(q);
+  const open = new Set<Promise<void>>();
+  let failedInARow = 0;
+  let gaveUp = false;
+  for (const [q, keys] of keysOf) {
+    if (signal.aborted) return true;
+    const report = (answer: PinAnswer) => keys.forEach((key) => onResult(key, answer));
+    const known = cachedPin(q);
+    if (known !== undefined) {
+      report(known);
+      continue;
+    }
+    if (open.size >= MAX_OPEN) await Promise.race(open);
+    gaveUp ||= failedInARow >= GIVE_UP_AFTER;
+    if (gaveUp) {
+      report('failed');
+      continue;
+    }
+    if (!asking.has(q)) await takeTurn();
+    if (signal.aborted) return true;
+    const p: Promise<void> = pinFor(q).then((answer) => {
+      open.delete(p);
+      failedInARow = answer === 'failed' ? failedInARow + 1 : 0;
+      if (!signal.aborted) report(answer);
+    });
+    open.add(p);
+  }
+  await Promise.all(open);
+  return !gaveUp;
 }

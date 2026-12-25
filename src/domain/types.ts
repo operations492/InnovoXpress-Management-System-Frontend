@@ -9,7 +9,7 @@ import type { TaskStatus } from './status';
 
 /**
  * `Pickup & Delivery` is the only type the form now offers — every job in this
- * system is a collection followed by a drop, which the eight-state lifecycle
+ * system is a collection followed by a drop, which the eight-step lifecycle
  * spells out. The other two remain in the union because rows created before the
  * change still carry them and must still render.
  */
@@ -41,7 +41,7 @@ export interface TaskItem {
 }
 
 export interface HistoryEvent {
-  icon: 'pin' | 'note' | 'truck' | 'check' | 'user' | 'refresh';
+  icon: 'pin' | 'note' | 'truck' | 'check' | 'user' | 'refresh' | 'x';
   text: string;
   time: string;
   who: string;
@@ -144,8 +144,38 @@ export interface Task {
    */
   opsLog?: TaskOpsLog;
 
+  /**
+   * The stops that have a current proof. Proofs kept in history do not count, so
+   * a Delivered order without 'DELIVERY' here was marked delivered by dispatch.
+   * Undefined when the server did not say, which is not the same as "none".
+   */
+  proofLegs?: Array<'PICKUP' | 'DELIVERY'>;
+  /**
+   * When the goods were collected, null when they were not. Set without a proof
+   * when dispatch marked the pickup by hand. Undefined when the server did not say.
+   */
+  pickedUpAt?: string | null;
+  /** The invoice this order is on, null when none. Undefined when the server did not say. */
+  invoiceNumber?: string | null;
+  /** The unfinished route this order is on, null when none. List rows only, like `opsLog`. */
+  route?: TaskRoute | null;
+  /**
+   * Driver messages in this order's chat that no operator has read yet: one count
+   * for all operators. Undefined while order chat is switched off, and then no
+   * screen shows a chat.
+   */
+  chatUnread?: number;
+
   // UI flags.
   isNew: boolean;
+}
+
+/** A route as an order's row names it. */
+export interface TaskRoute {
+  id: string;
+  routeNo: number;
+  /** The business day it was created, YYYY-MM-DD. */
+  routeDate: string | null;
 }
 
 /** The per-row Ops Log summary carried by GET /api/consignments. */

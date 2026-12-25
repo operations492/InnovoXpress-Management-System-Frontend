@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import type { ReactElement } from 'react';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import type { OpsCancellationDto, OpsNoteDto, OpsNotesResponseDto } from '@/lib/api';
 import { OpsLogPanel } from '../OpsLogPanel';
 import { OpsLogBanner } from '../OpsLogBanner';
@@ -131,7 +131,7 @@ beforeEach(() => {
 describe('OpsLogPanel — composer', () => {
   it('keeps "Add to log" disabled while the text is empty or blank', async () => {
     const user = userEvent.setup();
-    renderWithClient(<OpsLogPanel consignmentId={CID} />);
+    renderWithClient(<OpsLogPanel consignmentId={CID} status="ASSIGNED" />);
     await screen.findByText('Nothing logged yet.');
 
     const add = screen.getByRole('button', { name: 'Add to log' });
@@ -146,7 +146,7 @@ describe('OpsLogPanel — composer', () => {
 
   it('posts a NOTE with the trimmed body and clears the composer', async () => {
     const user = userEvent.setup();
-    renderWithClient(<OpsLogPanel consignmentId={CID} />);
+    renderWithClient(<OpsLogPanel consignmentId={CID} status="ASSIGNED" />);
     await screen.findByText('Nothing logged yet.');
 
     const textarea = screen.getByLabelText('Note text');
@@ -166,7 +166,7 @@ describe('OpsLogPanel — composer', () => {
 
   it('adds with Ctrl+Enter from the textarea', async () => {
     const user = userEvent.setup();
-    renderWithClient(<OpsLogPanel consignmentId={CID} />);
+    renderWithClient(<OpsLogPanel consignmentId={CID} status="ASSIGNED" />);
     await screen.findByText('Nothing logged yet.');
 
     await user.type(screen.getByLabelText('Note text'), 'Quick one');
@@ -179,7 +179,7 @@ describe('OpsLogPanel — composer', () => {
 
   it('shows contact fields for a CANCELLATION and requires both name and channel', async () => {
     const user = userEvent.setup();
-    renderWithClient(<OpsLogPanel consignmentId={CID} />);
+    renderWithClient(<OpsLogPanel consignmentId={CID} status="ASSIGNED" />);
     await screen.findByText('Nothing logged yet.');
 
     expect(screen.queryByLabelText(/Contact name/)).not.toBeInTheDocument();
@@ -209,9 +209,21 @@ describe('OpsLogPanel — composer', () => {
     });
   });
 
+  it('says that a CANCELLATION sets the order to Cancelled', async () => {
+    const user = userEvent.setup();
+    renderWithClient(<OpsLogPanel consignmentId={CID} status="ASSIGNED" />);
+    await screen.findByText('Nothing logged yet.');
+
+    expect(screen.queryByText(/sets the order to Cancelled/)).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Type'), 'CANCELLATION');
+    expect(screen.getByText(/sets the order to Cancelled/)).toBeInTheDocument();
+    // Plan, Problem 1, Ops Log: "A cancellation sets Cancelled".
+    expect(screen.queryByText(/keeps its status/)).not.toBeInTheDocument();
+  });
+
   it('a CUSTOMER contact shows the contact fields but does not require them', async () => {
     const user = userEvent.setup();
-    renderWithClient(<OpsLogPanel consignmentId={CID} />);
+    renderWithClient(<OpsLogPanel consignmentId={CID} status="ASSIGNED" />);
     await screen.findByText('Nothing logged yet.');
 
     await user.selectOptions(screen.getByLabelText('Type'), 'CUSTOMER');
@@ -222,7 +234,7 @@ describe('OpsLogPanel — composer', () => {
 
   it('forces Needs action on (and locks it) for an EXCEPTION', async () => {
     const user = userEvent.setup();
-    renderWithClient(<OpsLogPanel consignmentId={CID} />);
+    renderWithClient(<OpsLogPanel consignmentId={CID} status="ASSIGNED" />);
     await screen.findByText('Nothing logged yet.');
 
     const before = screen.getByRole('checkbox', { name: /needs action/i });
@@ -247,7 +259,7 @@ describe('OpsLogPanel — composer', () => {
   it('shows the server error inline when adding fails', async () => {
     const user = userEvent.setup();
     apiMock.addOpsNote.mockRejectedValueOnce(new Error('A cancellation is already on file.'));
-    renderWithClient(<OpsLogPanel consignmentId={CID} />);
+    renderWithClient(<OpsLogPanel consignmentId={CID} status="ASSIGNED" />);
     await screen.findByText('Nothing logged yet.');
 
     await user.type(screen.getByLabelText('Note text'), 'Something');
@@ -272,7 +284,7 @@ describe('OpsLogPanel — thread', () => {
 
   it('narrows the list with the filter chips', async () => {
     const user = userEvent.setup();
-    renderWithClient(<OpsLogPanel consignmentId={CID} />);
+    renderWithClient(<OpsLogPanel consignmentId={CID} status="ASSIGNED" />);
     await screen.findByText('Gate code is 4412');
     expect(apiMock.listOpsNotes).toHaveBeenCalledWith(CID, 'all');
 
@@ -298,7 +310,7 @@ describe('OpsLogPanel — thread', () => {
   });
 
   it('renders a retracted entry struck through with who retracted it and why', async () => {
-    renderWithClient(<OpsLogPanel consignmentId={CID} />);
+    renderWithClient(<OpsLogPanel consignmentId={CID} status="ASSIGNED" />);
     const body = await screen.findByText('Wrong order entry');
     expect(body).toHaveClass('line-through');
 
@@ -310,7 +322,7 @@ describe('OpsLogPanel — thread', () => {
   });
 
   it('offers only the actions the server allows (can.*)', async () => {
-    renderWithClient(<OpsLogPanel consignmentId={CID} />);
+    renderWithClient(<OpsLogPanel consignmentId={CID} status="ASSIGNED" />);
     await screen.findByText('Gate code is 4412');
 
     expect(screen.getAllByRole('button', { name: /^Mark done:/ })).toHaveLength(1);
@@ -328,7 +340,7 @@ describe('OpsLogPanel — thread', () => {
 
   it('Mark done asks for a reason of at least 3 characters before resolving', async () => {
     const user = userEvent.setup();
-    renderWithClient(<OpsLogPanel consignmentId={CID} />);
+    renderWithClient(<OpsLogPanel consignmentId={CID} status="ASSIGNED" />);
     await screen.findByText('Gate code is 4412');
 
     await user.click(screen.getByRole('button', { name: 'Mark done: Exception by Sara K' }));
@@ -348,8 +360,51 @@ describe('OpsLogPanel — thread', () => {
     );
   });
 
+  /** What the reason form opened by this button says it will do. */
+  async function formText(user: ReturnType<typeof userEvent.setup>, button: string) {
+    await user.click(await screen.findByRole('button', { name: button }));
+    return (screen.getByRole('textbox', { name: /^Why/ }).closest('form') as HTMLElement).textContent;
+  }
+
+  // Plan, "Effect on everything else": Reinstate moves the order back, and Retract does the same.
+  it.each([
+    ['CANCELLED', 'the order goes back to Picked Up if its driver has the goods, otherwise to Unassigned.'],
+    ['FAILED', 'the order stays Failed.'],
+    ['ASSIGNED', 'drivers can be assigned again.'],
+  ])('says what closing a standing cancellation does to a %s order', async (status, effect) => {
+    apiMock.listOpsNotes.mockResolvedValue(
+      response({ data: [{ ...CANCEL, can: { resolve: false, withdraw: true, retract: true } }] }),
+    );
+    const user = userEvent.setup();
+    renderWithClient(<OpsLogPanel consignmentId={CID} status={status} />);
+
+    expect(await formText(user, 'Reinstate: Cancellation by Sara K')).toContain(
+      `The cancellation stays in the log; ${effect}`,
+    );
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await formText(user, 'Retract: Cancellation by Sara K')).toContain(
+      `The entry stays in the log, struck through, and stops counting; ${effect}`,
+    );
+  });
+
+  it('says nothing about the order when the entry does not hold it', async () => {
+    const reinstated = { at: AT, byName: 'Omar J', reason: 'Customer called back' };
+    apiMock.listOpsNotes.mockResolvedValue(
+      response({
+        data: [{ ...CANCEL, withdrawn: reinstated, can: { resolve: false, withdraw: false, retract: true } }, EXCEPTION],
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithClient(<OpsLogPanel consignmentId={CID} status="CANCELLED" />);
+
+    const plain = 'The entry stays in the log, struck through, and stops counting. At least';
+    expect(await formText(user, 'Retract: Cancellation by Sara K')).toContain(plain);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await formText(user, 'Retract: Exception by Sara K')).toContain(plain);
+  });
+
   it('shows the booking note, read-only, under the thread', async () => {
-    renderWithClient(<OpsLogPanel consignmentId={CID} />);
+    renderWithClient(<OpsLogPanel consignmentId={CID} status="ASSIGNED" />);
     expect(await screen.findByText('Call 30 min before arrival')).toBeInTheDocument();
     expect(screen.getByText('Booking note (internal)')).toBeInTheDocument();
     expect(screen.getByText('Internal only — never shown to drivers or customers.')).toBeInTheDocument();
@@ -359,11 +414,11 @@ describe('OpsLogPanel — thread', () => {
 /* ================================================================== banner */
 
 describe('OpsLogBanner', () => {
-  const standing = () =>
+  const standing = (statusAtWrite: OpsCancellationDto['statusAtWrite'] = 'ASSIGNED') =>
     apiMock.listOpsNotes.mockResolvedValue(
       response({
         data: [CANCEL],
-        summary: { total: 1, openActions: 0, cancellation: CANCELLATION },
+        summary: { total: 1, openActions: 0, cancellation: { ...CANCELLATION, statusAtWrite } },
       }),
     );
 
@@ -395,14 +450,82 @@ describe('OpsLogBanner', () => {
     expect(onUnassign).toHaveBeenCalledTimes(1);
   });
 
-  it('EN_ROUTE_TO_PICKUP: says the driver cannot be removed and offers no Unassign', async () => {
+  // Reversed by the plan, Problem 1 ("Change status offers all 10 statuses at any
+  // time"): a started job can be taken back now, so the banner says how.
+  it('EN_ROUTE_TO_PICKUP: says to call the driver and cancel through Change status, with no Unassign', async () => {
     standing();
     renderWithClient(
       <OpsLogBanner consignmentId={CID} status="EN_ROUTE_TO_PICKUP" driverName="Bilal Khan" onUnassign={vi.fn()} />,
     );
 
-    expect(await screen.findByText(/can't be removed once started — call Bilal Khan/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/already started — call Bilal Khan, then set it to Cancelled with Change status/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/can't be removed/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Unassign driver' })).not.toBeInTheDocument();
+  });
+
+  it('CANCELLED: says the order was set to Cancelled and offers Reinstate, not Unassign', async () => {
+    standing('ASSIGNED');
+    renderWithClient(
+      <OpsLogBanner consignmentId={CID} status="CANCELLED" driverName="Bilal Khan" onUnassign={vi.fn()} />,
+    );
+
+    const banner = await screen.findByRole('region', { name: 'Cancelled by customer' });
+    expect(banner).toHaveTextContent(/Recording this set the order to Cancelled/);
+    expect(banner).toHaveTextContent(/No driver can be assigned until it is reinstated/);
+    expect(within(banner).getByRole('button', { name: 'Reinstate…' })).toBeInTheDocument();
+    // The driver is kept for the record, and the server refuses to unassign one.
+    expect(within(banner).queryByRole('button', { name: 'Unassign driver' })).not.toBeInTheDocument();
+    expect(banner).not.toHaveTextContent(/is still assigned/);
+    // Nobody had set off, so there is no one to call and nothing to return.
+    expect(banner).not.toHaveTextContent(/already/);
+  });
+
+  it('CANCELLED after the driver set off: still says to call them', async () => {
+    standing('EN_ROUTE_TO_PICKUP');
+    renderWithClient(<OpsLogBanner consignmentId={CID} status="CANCELLED" driverName="Bilal Khan" />);
+
+    const banner = await screen.findByRole('region', { name: 'Cancelled by customer' });
+    expect(banner).toHaveTextContent(/The job had already started — call Bilal Khan\./);
+    expect(banner).not.toHaveTextContent(/Change status/);
+    expect(banner).not.toHaveTextContent(/return to sender/);
+  });
+
+  it('CANCELLED after collection: still says to return the goods', async () => {
+    standing('EN_ROUTE_TO_DELIVERY');
+    renderWithClient(<OpsLogBanner consignmentId={CID} status="CANCELLED" driverName="Bilal Khan" />);
+
+    const banner = await screen.findByRole('region', { name: 'Cancelled by customer' });
+    expect(banner).toHaveTextContent(/Goods already collected — treat as a return to sender/);
+  });
+
+  it('Reinstate on a CANCELLED order says where the order goes, and withdraws the cancellation', async () => {
+    standing();
+    const user = userEvent.setup();
+    renderWithClient(<OpsLogBanner consignmentId={CID} status="CANCELLED" driverName={null} />);
+
+    await user.click(await screen.findByRole('button', { name: 'Reinstate…' }));
+    expect(
+      screen.getByText(/goes back to Picked Up if its driver has the goods, otherwise to Unassigned/),
+    ).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Why is the order going ahead after all?'), 'Customer called back');
+    await user.click(screen.getByRole('button', { name: 'Reinstate order' }));
+    await waitFor(() =>
+      expect(apiMock.withdrawOpsNote).toHaveBeenCalledWith(CID, 'cx1', 'Customer called back'),
+    );
+  });
+
+  it('FAILED: points to Change status, and does not promise that Reinstate reopens the order', async () => {
+    standing();
+    const user = userEvent.setup();
+    renderWithClient(<OpsLogBanner consignmentId={CID} status="FAILED" driverName="Bilal Khan" />);
+
+    expect(await screen.findByText(/marked Failed\. Use Change status to restart it/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Reinstate…' }));
+    expect(screen.getByText(/the order stays Failed/)).toBeInTheDocument();
+    expect(screen.queryByText(/drivers can be assigned again/)).not.toBeInTheDocument();
   });
 
   it('Reinstate blocks a 2-character reason and withdraws the cancellation with a valid one', async () => {
@@ -429,5 +552,77 @@ describe('OpsLogBanner', () => {
     await waitFor(() =>
       expect(apiMock.withdrawOpsNote).toHaveBeenCalledWith(CID, 'cx1', 'Customer called back'),
     );
+  });
+});
+
+/* ================================================================== the order */
+
+describe('what the rest of the screen reads again', () => {
+  /** The order view underneath, which shows the status, the driver and the proofs. */
+  const readOrder = vi.fn();
+  function OrderView() {
+    useQuery({ queryKey: ['consignment', CID], queryFn: readOrder });
+    return null;
+  }
+
+  beforeEach(() => readOrder.mockReset().mockResolvedValue({ status: 'ASSIGNED' }));
+
+  it('recording a cancellation reads the order again, because it sets the status', async () => {
+    const user = userEvent.setup();
+    renderWithClient(
+      <>
+        <OrderView />
+        <OpsLogPanel consignmentId={CID} status="ASSIGNED" />
+      </>,
+    );
+    await screen.findByText('Nothing logged yet.');
+    expect(readOrder).toHaveBeenCalledTimes(1);
+
+    await user.selectOptions(screen.getByLabelText('Type'), 'CANCELLATION');
+    await user.type(screen.getByLabelText('Contact name (required)'), 'Ali Raza');
+    await user.selectOptions(screen.getByLabelText('Contact channel (required)'), 'PHONE');
+    await user.type(screen.getByLabelText('Cancellation text'), 'Customer cancelled');
+    await user.click(screen.getByRole('button', { name: 'Add to log' }));
+
+    await waitFor(() => expect(readOrder).toHaveBeenCalledTimes(2));
+    // The log itself is read again once, not once per reason to read it.
+    expect(apiMock.listOpsNotes).toHaveBeenCalledTimes(2);
+  });
+
+  it('reinstating reads the order again, because it reopens it', async () => {
+    apiMock.listOpsNotes.mockResolvedValue(
+      response({ summary: { total: 1, openActions: 0, cancellation: CANCELLATION } }),
+    );
+    const user = userEvent.setup();
+    renderWithClient(
+      <>
+        <OrderView />
+        <OpsLogBanner consignmentId={CID} status="CANCELLED" driverName={null} />
+      </>,
+    );
+
+    await user.click(await screen.findByRole('button', { name: 'Reinstate…' }));
+    await user.type(screen.getByLabelText('Why is the order going ahead after all?'), 'Customer called back');
+    expect(readOrder).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: 'Reinstate order' }));
+
+    await waitFor(() => expect(readOrder).toHaveBeenCalledTimes(2));
+  });
+
+  it('an ordinary note leaves the order alone', async () => {
+    const user = userEvent.setup();
+    renderWithClient(
+      <>
+        <OrderView />
+        <OpsLogPanel consignmentId={CID} status="ASSIGNED" />
+      </>,
+    );
+    await screen.findByText('Nothing logged yet.');
+
+    await user.type(screen.getByLabelText('Note text'), 'Gate code is 4412');
+    await user.click(screen.getByRole('button', { name: 'Add to log' }));
+
+    await waitFor(() => expect(apiMock.listOpsNotes).toHaveBeenCalledTimes(2));
+    expect(readOrder).toHaveBeenCalledTimes(1);
   });
 });

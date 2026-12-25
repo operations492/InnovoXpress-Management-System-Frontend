@@ -40,11 +40,14 @@ import {
   isRetracted,
   isStandingCancellation,
   opsStatusLabel,
+  reinstateEffect,
   roleLabel,
 } from './opsLogFormat';
 
 export interface OpsLogPanelProps {
   consignmentId: string;
+  /** The order's current status, which decides what lifting a cancellation does to it. */
+  status: string;
   /** Focus the composer on mount (e.g. opened straight onto the Ops Log tab). */
   autoFocus?: boolean;
 }
@@ -68,7 +71,7 @@ const ACTION_COPY: Record<
     placeholder: 'e.g. Customer called back — ship as booked',
     confirm: 'Reinstate order',
     busy: 'Reinstating…',
-    hint: 'The cancellation stays in the log; drivers can be assigned again.',
+    hint: 'The cancellation stays in the log',
   },
   retract: {
     button: 'Retract',
@@ -76,11 +79,11 @@ const ACTION_COPY: Record<
     placeholder: 'e.g. Logged on the wrong order',
     confirm: 'Retract entry',
     busy: 'Retracting…',
-    hint: 'The entry stays in the log, struck through, and stops counting.',
+    hint: 'The entry stays in the log, struck through, and stops counting',
   },
 };
 
-export function OpsLogPanel({ consignmentId, autoFocus }: OpsLogPanelProps) {
+export function OpsLogPanel({ consignmentId, status, autoFocus }: OpsLogPanelProps) {
   const query = useOpsLog(consignmentId);
   const actions = useOpsLogActions(consignmentId);
   const [filter, setFilter] = useState<OpsNotesFilter>('all');
@@ -163,6 +166,7 @@ export function OpsLogPanel({ consignmentId, autoFocus }: OpsLogPanelProps) {
             <NoteEntry
               key={note.id}
               note={note}
+              orderStatus={status}
               formAction={openForm?.noteId === note.id ? openForm.action : null}
               actionsLocked={closing}
               onOpenForm={(action) => setOpenForm({ noteId: note.id, action })}
@@ -336,8 +340,8 @@ function Composer({ autoFocus, add, onAdded }: { autoFocus?: boolean; add: AddMu
 
       {kind === 'CANCELLATION' && (
         <p className="mt-2 text-[11.5px] text-muted-foreground">
-          Records that the customer cancelled. The order keeps its status; no driver can be assigned until it is
-          reinstated. If a driver is attached it is flagged for action.
+          Records that the customer cancelled and sets the order to Cancelled. It leaves the driver&apos;s job list,
+          and no driver can be assigned until it is reinstated. If a driver is attached it is flagged for action.
         </p>
       )}
 
@@ -354,6 +358,7 @@ function Composer({ autoFocus, add, onAdded }: { autoFocus?: boolean; add: AddMu
 
 function NoteEntry({
   note,
+  orderStatus,
   formAction,
   actionsLocked,
   onOpenForm,
@@ -361,6 +366,7 @@ function NoteEntry({
   onSubmit,
 }: {
   note: OpsNoteDto;
+  orderStatus: string;
   formAction: NoteAction | null;
   /** Another entry's close-out is in flight. */
   actionsLocked: boolean;
@@ -492,6 +498,8 @@ function NoteEntry({
           <ReasonForm
             action={formAction}
             context={who}
+            // Retracting a cancellation that still stands reopens the order too.
+            effect={standing ? reinstateEffect(orderStatus) : undefined}
             onCancel={onCloseForm}
             onSubmit={(text) => onSubmit(formAction, text)}
           />
@@ -506,11 +514,14 @@ function NoteEntry({
 function ReasonForm({
   action,
   context,
+  effect,
   onCancel,
   onSubmit,
 }: {
   action: NoteAction;
   context: string;
+  /** What it does to the order, when this entry is what holds it. */
+  effect?: string;
   onCancel: () => void;
   onSubmit: (text: string) => Promise<void>;
 }) {
@@ -570,7 +581,7 @@ function ReasonForm({
         }}
       />
       <p id={`${uid}-hint`} className="text-[11px] text-muted-foreground">
-        {copy.hint ? `${copy.hint} ` : ''}At least {OPS_REASON_MIN} characters.
+        {copy.hint ? `${copy.hint}${effect ? `; ${effect}` : ''}. ` : ''}At least {OPS_REASON_MIN} characters.
       </p>
       {error && (
         <p role="alert" className="rounded-md bg-destructive/5 px-3 py-2 text-xs text-destructive">

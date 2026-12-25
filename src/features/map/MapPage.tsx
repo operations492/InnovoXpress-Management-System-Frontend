@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ConfirmDialog, Icon, IconButton } from '@/ui';
 import { useToast } from '@/components/Toast';
-import { isEditable } from '@/domain/status';
+import { canAssignDriver, isClosedOff, isOpenStatus } from '@/domain/status';
 import type { TaskStatus } from '@/domain/status';
-import type { MapPinDto, RouteOptimiseDto } from '@/lib/api';
+import { nameSome } from '@/domain/format';
+import type { MapPinDto, RouteDto, RouteOptimiseDto } from '@/lib/api';
 import { MapCanvas } from '@/components/map/MapCanvas';
 import { FitBounds } from '@/components/map/FitBounds';
 import { InvalidateOnResize } from '@/components/map/InvalidateOnResize';
@@ -15,9 +16,11 @@ import { SelectionBar } from './SelectionBar';
 import { CreateRouteModal } from './CreateRouteModal';
 import { RouteLayer } from './RouteLayer';
 import { RoutePanel } from './sidebar/RoutePanel';
-import { usePlannedRoute, useRouteActions } from './hooks/usePlannedRoute';
+import { RouteTabs } from './sidebar/RouteTabs';
+import { useDriverRoutes, useRouteActions } from './hooks/usePlannedRoute';
 import { ViewTaskModal } from '@/features/tasks/components/ViewTaskModal';
 import { TaskCardModal } from '@/features/tasks/components/TaskCardModal';
+import { ChangeStatusModal } from '@/features/tasks/components/ChangeStatusModal';
 import { DriverAssignPopover } from '@/features/tasks/components/DriverAssignPopover';
 import { DriverLocationModal } from '@/features/tasks/components/DriverLocationModal';
 import { useTask } from '@/features/tasks/hooks/useTasks';
@@ -25,6 +28,7 @@ import { useTaskActions } from '@/features/tasks/hooks/useTaskActions';
 import { useMapDrivers, useMapPins } from './hooks/useMapData';
 import { useDriverPositions } from './hooks/useDriverPositions';
 import {
+  activeRoute,
   boundsOf,
   colourMode,
   frameIntent,
@@ -32,6 +36,7 @@ import {
   mapPinsFor,
   selectedPins,
   mapViewReducer,
+  otherRouteStops,
   plotAt,
   plottable,
   visiblePins,
@@ -71,6 +76,8 @@ export function MapPage() {
     tab: params.get('tab') === 'drivers' ? ('drivers' as const) : ('tasks' as const),
     taskTab: TASK_TAB_VALUES.find((t) => t === params.get('list')) ?? 'unassigned',
     selectedDriverId: params.get('driver'),
+    // Also how the consignments table opens the route it has just planned.
+    selectedRouteId: params.get('route'),
     // A preference, not a location — so localStorage, not the URL.
     colourByDriver: localStorage.getItem(COLOUR_PREF_KEY) === '1',
     plotEnd: (localStorage.getItem(PLOT_END_PREF_KEY) === 'pickup'
@@ -83,8 +90,9 @@ export function MapPage() {
     if (state.tab !== 'tasks') next.set('tab', state.tab);
     if (state.taskTab !== 'unassigned') next.set('list', state.taskTab);
     if (state.selectedDriverId) next.set('driver', state.selectedDriverId);
+    if (state.selectedRouteId) next.set('route', state.selectedRouteId);
     setParams(next, { replace: true });
-  }, [state.tab, state.taskTab, state.selectedDriverId, setParams]);
+  }, [state.tab, state.taskTab, state.selectedDriverId, state.selectedRouteId, setParams]);
 
   useEffect(() => {
     localStorage.setItem(COLOUR_PREF_KEY, state.colourByDriver ? '1' : '0');
@@ -135,7 +143,7 @@ export function MapPage() {
 
   const tasksForDriver = useCallback(
     (driverId: string) =>
-      (pins ?? []).filter((p) => p.driver?.id === driverId && p.status !== 'DELIVERED'),
+      (pins ?? []).filter((p) => p.driver?.id === driverId && isOpenStatus(p.status)),
     [pins],
   );
 
@@ -143,7 +151,6 @@ export function MapPage() {
     (pin: MapPinDto) => pinColour(pin, mode, colorIndexOf),
     [mode, colorIndexOf],
   );
-  const editableOf = useCallback((pin: MapPinDto) => isEditable(pin.status as TaskStatus), []);
 
   /* ---- the open widget ------------------------------------------- */
 
@@ -190,6 +197,7 @@ export function MapPage() {
 
   const [viewId, setViewId] = useState<string | null>(null);
   const [cardId, setCardId] = useState<string | null>(null);
+  const [statusId, setStatusId] = useState<string | null>(null);
   const [trackId, setTrackId] = useState<string | null>(null);
   const [assignId, setAssignId] = useState<string | null>(null);
   const [bulkAssignOpen, setBulkAssignOpen] = useState(false);
@@ -198,7 +206,11 @@ export function MapPage() {
   // would show an itemless order and then fail to save.
   const viewTask = useTask(viewId);
   const cardTask = useTask(cardId);
+  const statusTask = useTask(statusId);
   const trackTask = useTask(trackId);
+  // The window takes a list, one order or many. Same array until the order itself
+  // changes, so a pins refetch behind it cannot look like a new selection.
+  const statusTasks = useMemo(() => (statusTask ? [statusTask] : []), [statusTask]);
   const actions = useTaskActions();
   const { flash } = useToast();
 
@@ -207,13 +219,10 @@ export function MapPage() {
     setAssignId(null);
   };
 
-  /* ---- lasso selection, bulk assign and routes -------------------- */
+  /* ---- lasso selection and bulk assign ---------------------------- */
 
   const selected = useMemo(() => selectedPins(pins, state), [pins, state]);
   const routeActions = useRouteActions();
-  const [showCreateRoute, setShowCreateRoute] = useState(false);
-  const [routeError, setRouteError] = useState<string | null>(null);
-  const [proposal, setProposal] = useState<RouteOptimiseDto | null>(null);
 
   /**
    * Resolve a lassoed rectangle to task ids.
@@ -253,14 +262,15 @@ export function MapPage() {
           if (res.counts.failed === 0) {
             flash(`Assigned ${res.counts.assigned} orders`);
           } else {
-            // Name what did not make it. "3 of 50 failed" on its own is useless.
+            // Name what did not make it, and why. "3 of 50 failed" on its own is useless.
             flash(
-              `Assigned ${res.counts.assigned} of ${res.counts.requested}. Skipped: ` +
-                res.failed.map((f) => f.orderNo ?? f.id).join(', '),
+              `Assigned ${res.counts.assigned} of ${res.counts.requested}. Skipped: ${nameSome(res.failed)}`,
             );
           }
-          clearSelection();
+          // Only the refused ones stay selected, so something can be done about them.
+          dispatch({ type: 'SELECT_MANY', taskIds: res.failed.map((f) => f.id), additive: false });
         },
+        onError: (err) => flash(`Could not assign: ${err.message}`),
       },
     );
   };
@@ -274,6 +284,13 @@ export function MapPage() {
     () => selected.filter((p) => p.status === 'ASSIGNED'),
     [selected],
   );
+  // A Cancelled order needs Reinstate & assign, which takes one order at a time.
+  const assignable = selected.filter(
+    (p) => canAssignDriver(p.status as TaskStatus) && !isClosedOff(p.status),
+  ).length;
+  const routable = selected.filter(
+    (p) => isOpenStatus(p.status) && p.receiverLat !== null && p.receiverLng !== null,
+  ).length;
   /** Every selected order already has a driver — the bar's labels follow this. */
   const allAssigned = selected.length > 0 && selected.every((p) => p.driver !== null);
   const [unassignOpen, setUnassignOpen] = useState(false);
@@ -283,10 +300,8 @@ export function MapPage() {
       const res = await routeActions.unassignBulk.mutateAsync(selectedAssigned.map((p) => p.id));
       let summary = `${res.counts.unassigned} unassigned`;
       if (res.counts.failed > 0) {
-        // Same rule as bulk assign: name each order that did not make it, and why.
-        summary +=
-          ` · ${res.counts.failed} skipped: ` +
-          res.failed.map((f) => `${f.orderNo ?? f.id} (${f.message})`).join('; ');
+        // Same rule as bulk assign: name the orders that did not make it, and why.
+        summary += ` · ${res.counts.failed} skipped: ${nameSome(res.failed)}`;
       }
       flash(summary);
       clearSelection();
@@ -297,74 +312,46 @@ export function MapPage() {
     }
   };
 
-  /**
-   * Assign & route: give the still-unassigned orders to the driver, then save the
-   * plan, then open that driver on the DRIVERS tab so the new route is on screen.
-   *
-   * Held in its own flag rather than read from the two mutations, so the busy
-   * state cannot blink off in the gap between the first finishing and the second
-   * starting.
-   */
-  const [assigningRoute, setAssigningRoute] = useState(false);
+  /* ---- Assign & route ------------------------------------------- */
 
-  const doCreateRoute = async (input: Parameters<typeof routeActions.create.mutate>[0]) => {
-    setRouteError(null);
-    setAssigningRoute(true);
-    try {
-      const chosen = new Set(input.consignmentIds);
-      const toAssign = selected
-        .filter((p) => chosen.has(p.id) && p.status === 'UNASSIGNED')
-        .map((p) => p.id);
+  // The window sorts the orders, assigns them and saves the route in one request.
+  const [showCreateRoute, setShowCreateRoute] = useState(false);
 
-      if (toAssign.length > 0) {
-        const res = await routeActions.assignBulk.mutateAsync({
-          ids: toAssign,
-          driverId: input.driverId,
-        });
-        if (res.counts.failed > 0) {
-          // A route over orders the driver does not hold would be refused anyway;
-          // name each one so the operator has something to go and fix.
-          setRouteError(
-            `${res.counts.failed} of ${res.counts.requested} orders could not be assigned, so no ` +
-              'route was created: ' +
-              res.failed.map((f) => `${f.orderNo ?? f.id} (${f.message})`).join('; '),
-          );
-          return;
-        }
-      }
-
-      await routeActions.create.mutateAsync(input);
-
-      setShowCreateRoute(false);
-      clearSelection();
-      // Open the new plan. SELECT_DRIVER toggles, so clear first — re-selecting the
-      // driver already selected would otherwise deselect them.
-      dispatch({ type: 'SELECT_TAB', tab: 'drivers' });
-      dispatch({ type: 'CLEAR_DRIVER' });
-      dispatch({ type: 'SELECT_DRIVER', driverId: input.driverId });
-    } catch (err) {
-      setRouteError((err as Error).message);
-    } finally {
-      setAssigningRoute(false);
-    }
+  /** Send is on the driver's panel, so that is where a saved plan leads. */
+  const openPlannedRoute = (planned: RouteDto) => {
+    setShowCreateRoute(false);
+    dispatch({ type: 'SHOW_ROUTE', driverId: planned.driver.id, routeId: planned.id });
   };
 
-  /* ---- the selected driver's plan --------------------------------- */
+  /* ---- the selected driver's routes ------------------------------- */
 
   const planDriverId = state.tab === 'drivers' ? state.selectedDriverId : null;
-  const { route: plannedRoute } = usePlannedRoute(planDriverId);
+  const { routes } = useDriverRoutes(planDriverId);
+  /** The one route on the map and in the panel; the driver's others only show as faded pins. */
+  const route = activeRoute(state, routes);
+  const routeId = route?.id ?? null;
+  const dimmedTaskIds = useMemo(() => otherRouteStops(routes, route), [routes, route]);
+
+  const [proposal, setProposal] = useState<RouteOptimiseDto | null>(null);
 
   useEffect(() => {
-    // A proposal belongs to one route; switching drivers must not leave a stale
-    // "saves 23 min" attached to somebody else's plan.
+    // It belongs to one route; switching drivers or route tabs must not leave a
+    // stale "saves 23 min" attached to another plan.
     setProposal(null);
-    setRouteError(null);
-  }, [planDriverId]);
+  }, [planDriverId, routeId]);
 
+  /*
+   * Clearing on the switch is not enough: Optimise can take a minute, so its answer
+   * may arrive when another route is open. And one made before the last change to
+   * the route would only be refused.
+   */
+  const shownProposal =
+    route && proposal?.routeId === route.id && proposal.version >= route.version ? proposal : null;
+
+  /** Only the route it is for is held back, so the others stay usable during a long Optimise. */
   const routeBusy =
-    routeActions.reorder.isPending ||
-    routeActions.optimise.isPending ||
-    routeActions.clear.isPending;
+    (routeActions.reorder.isPending && routeActions.reorder.variables.routeId === routeId) ||
+    (routeActions.optimise.isPending && routeActions.optimise.variables.routeId === routeId);
 
   /* ---- camera ---------------------------------------------------- */
 
@@ -489,12 +476,18 @@ export function MapPage() {
           <RectangleSelect
             onSelect={onLasso}
             enabled={
-              !showCreateRoute && !bulkAssignOpen && !unassignOpen && !assignId && !cardId && !viewId
+              !showCreateRoute &&
+              !bulkAssignOpen &&
+              !unassignOpen &&
+              !assignId &&
+              !cardId &&
+              !viewId &&
+              !statusId
             }
           />
-          {plannedRoute && (
+          {route && (
             <RouteLayer
-              route={plannedRoute}
+              route={route}
               activeConsignmentId={state.openTaskId}
               onSelectStop={openTask}
             />
@@ -506,6 +499,7 @@ export function MapPage() {
             colorIndexOf={colorIndexOf}
             openTaskId={state.openTaskId}
             selectedTaskIds={state.selectedTaskIds}
+            dimmedTaskIds={dimmedTaskIds}
             onSelect={onPinClick}
             openPin={openPin}
           />
@@ -608,19 +602,15 @@ export function MapPage() {
 
           <SelectionBar
             count={selected.length}
-            routable={selected.filter((p) => p.receiverLat !== null && p.receiverLng !== null).length}
+            assignable={assignable}
+            routable={routable}
             unassignable={selectedAssigned.length}
             allAssigned={allAssigned}
             onAssign={() => setBulkAssignOpen(true)}
             onUnassign={() => setUnassignOpen(true)}
             onCreateRoute={() => setShowCreateRoute(true)}
             onClear={clearSelection}
-            busy={
-              assigningRoute ||
-              routeActions.assignBulk.isPending ||
-              routeActions.unassignBulk.isPending ||
-              routeActions.create.isPending
-            }
+            busy={routeActions.assignBulk.isPending || routeActions.unassignBulk.isPending}
           />
         </div>
 
@@ -698,52 +688,58 @@ export function MapPage() {
         drivers={drivers}
         tasksForDriver={tasksForDriver}
         borderColourOf={borderColourOf}
-        editableOf={editableOf}
         onOpenTask={openTask}
         onAssign={(id) => setAssignId(id)}
         onEdit={(id) => setCardId(id)}
         loading={pinsQuery.isPending}
+        routePicked={route?.id === state.selectedRouteId}
         routePanel={
-          plannedRoute ? (
-            <RoutePanel
-              route={plannedRoute}
-              proposal={proposal}
-              busy={routeBusy}
-              error={routeError}
-              onOpenTask={openTask}
-              onReorder={(ids) => {
-                setRouteError(null);
-                routeActions.reorder.mutate(
-                  { routeId: plannedRoute.id, consignmentIds: ids, version: plannedRoute.version },
-                  { onError: (err) => setRouteError((err as Error).message) },
-                );
-              }}
-              onOptimise={() =>
-                routeActions.optimise.mutate(plannedRoute.id, {
-                  onSuccess: setProposal,
-                  onError: (err) => setRouteError((err as Error).message),
-                })
-              }
-              onApplyProposal={() => {
-                if (!proposal) return;
-                routeActions.reorder.mutate(
-                  {
-                    routeId: proposal.routeId,
-                    consignmentIds: proposal.consignmentIds,
-                    version: proposal.version,
-                    // Applying an optimised order is the one reorder that asks the
-                    // server to re-measure the route, so its saved cost matches.
-                    recalculate: true,
-                  },
-                  {
-                    onSuccess: () => setProposal(null),
-                    onError: (err) => setRouteError((err as Error).message),
-                  },
-                );
-              }}
-              onDismissProposal={() => setProposal(null)}
-              onClear={() => routeActions.clear.mutate(plannedRoute.driver.id)}
-            />
+          route ? (
+            <>
+              <RouteTabs
+                routes={routes}
+                activeId={route.id}
+                onSelect={(id) => dispatch({ type: 'SELECT_ROUTE', routeId: id })}
+              />
+              {/* Keyed: an open dialog or a half-dragged stop never carries over to the next route. */}
+              <RoutePanel
+                key={route.id}
+                route={route}
+                proposal={shownProposal}
+                busy={routeBusy}
+                onOpenTask={openTask}
+                onReorder={(ids) =>
+                  routeActions.reorder.mutateAsync({
+                    routeId: route.id,
+                    consignmentIds: ids,
+                    version: route.version,
+                  })
+                }
+                onOptimise={(meetDeadlines) =>
+                  routeActions.optimise.mutateAsync(
+                    { routeId: route.id, meetDeadlines },
+                    { onSuccess: setProposal },
+                  )
+                }
+                onApplyProposal={async () => {
+                  if (!shownProposal) return;
+                  await routeActions.reorder.mutateAsync(
+                    {
+                      routeId: shownProposal.routeId,
+                      consignmentIds: shownProposal.consignmentIds,
+                      version: shownProposal.version,
+                      // Applying an optimised order is the one reorder that asks the
+                      // server to re-measure the route, so its saved cost matches.
+                      recalculate: true,
+                      // What it was planned for becomes the route's own choice.
+                      meetDeadlines: shownProposal.meetDeadlines,
+                    },
+                    { onSuccess: () => setProposal(null) },
+                  );
+                }}
+                onDismissProposal={() => setProposal(null)}
+              />
+            </>
           ) : null
         }
       />
@@ -763,10 +759,19 @@ export function MapPage() {
         open={!!cardId}
         task={cardTask}
         onClose={() => setCardId(null)}
-        // Returns the save's promise; the card closes itself through onClose,
-        // and stays open when a ticked quote could not be saved with the order.
-        onSave={(id, values, items) => actions.update(id, values, items)}
-        onChangeStatus={() => {}}
+        // Returns the save's promise: the card closes itself through onClose once
+        // the order is saved, and stays open when the server or a ticked quote refuses.
+        onSave={(id, values, items, editReason) => actions.update(id, values, items, editReason)}
+        onChangeStatus={(id) => {
+          setCardId(null);
+          setStatusId(id);
+        }}
+      />
+
+      <ChangeStatusModal
+        open={!!statusId}
+        tasks={statusTasks}
+        onClose={() => setStatusId(null)}
       />
 
       <DriverAssignPopover
@@ -803,11 +808,8 @@ export function MapPage() {
       <CreateRouteModal
         open={showCreateRoute}
         onClose={() => setShowCreateRoute(false)}
-        tasks={selected}
-        drivers={drivers}
-        onSave={(input) => void doCreateRoute(input)}
-        pending={assigningRoute}
-        error={routeError}
+        orders={selected}
+        onDone={openPlannedRoute}
       />
 
       <DriverLocationModal open={!!trackId} task={trackTask} onClose={() => setTrackId(null)} />

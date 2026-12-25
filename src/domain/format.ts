@@ -42,6 +42,75 @@ export function dash(v: string | number | null | undefined): string {
   return s;
 }
 
+/** The two numbers of an order. The API calls the External ID `clientReference`, `Task` calls it `externalId`. */
+export interface OrderNumbers {
+  orderNo: string | null;
+  clientReference?: string | null;
+  externalId?: string | null;
+}
+
+/** A code as a scanner compares it. Same rule as `normaliseScan` in the backend's `utils/scanMatch.ts`. */
+export function scanKey(code: string | null | undefined): string {
+  return (code ?? '').replace(/\s+/g, '').toUpperCase();
+}
+
+/**
+ * The External ID, or null when the order has none. The server stores our own
+ * number in that field when nothing was typed, so filled is not enough: it must
+ * also differ from ours.
+ */
+function externalIdOf(o: OrderNumbers): string | null {
+  const ref = (o.clientReference ?? o.externalId ?? '').trim();
+  return ref && scanKey(ref) !== scanKey(o.orderNo) ? ref : null;
+}
+
+/**
+ * The number an order goes by: its External ID when it has one, else ours. No
+ * screen decides on its own. Our number stays the key for invoices, quotes, file
+ * names, alerts and the POD report. Empty for an order the server could not find.
+ */
+export function mainNumber(o: OrderNumbers): string {
+  return externalIdOf(o) ?? o.orderNo ?? '';
+}
+
+/** Our number, to show small beside an External ID; null when it is already the main one. */
+export function secondNumber(o: OrderNumbers): string | null {
+  return externalIdOf(o) ? o.orderNo : null;
+}
+
+/** Orders a bulk action refused, for a toast: the first five with their reason, then a count. */
+export function nameSome(failed: ({ id: string; message: string } & OrderNumbers)[]): string {
+  const named = failed
+    .slice(0, 5)
+    .map((f) => `${mainNumber(f) || f.id} (${f.message})`)
+    .join('; ');
+  return failed.length > 5 ? `${named}; and ${failed.length - 5} more` : named;
+}
+
+/** The longest External ID a label's barcode can hold. The backend prints by the same limit. */
+export const BARCODE_MAX = 28;
+
+/** Can a barcode carry this External ID? Plain keyboard characters only, and not too long. */
+export function fitsBarcode(externalId: string): boolean {
+  const ref = externalId.trim();
+  return ref.length <= BARCODE_MAX && /^[\x20-\x7e]*$/.test(ref);
+}
+
+/**
+ * LABELS_USE_EXTERNAL_ID on the server, as `/api/auth/me` said it. Off for a server that does
+ * not say: it is from before that setting, and prints our number on every label.
+ */
+let labelsUseExternalId = false;
+export function setLabelsUseExternalId(on: boolean | undefined): void {
+  labelsUseExternalId = on === true;
+}
+
+/** The External ID in the bars of labels printed so far, or null: then they carry our number, which always scans. */
+export function externalIdOnLabels(o: OrderNumbers): string | null {
+  const ref = externalIdOf(o);
+  return ref && labelsUseExternalId && fitsBarcode(ref) ? ref : null;
+}
+
 /** Parse a possibly unit-suffixed weight string to a number ("0.50 KG" → 0.5). */
 export function parseWeight(v: string): number {
   const n = parseFloat(String(v).replace(/[^0-9.-]/g, ''));

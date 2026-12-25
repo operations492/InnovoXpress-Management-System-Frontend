@@ -51,11 +51,11 @@ const DARAZ: ClientRefDto = {
 
 const NO_ADDRESS: ClientRefDto = { id: 'c2', name: 'Apple Express', code: 'APX', address: null };
 
-function Form({ initial, locked }: { initial?: Partial<TaskFormValues>; locked?: boolean }) {
+function Form({ initial, invoiceNumber }: { initial?: Partial<TaskFormValues>; invoiceNumber?: string }) {
   const form = useForm<TaskFormValues>({ defaultValues: { ...EMPTY_TASK_FORM, ...initial } });
   return (
     <>
-      <TaskForm form={form} clients={[DARAZ, NO_ADDRESS]} customerLocked={locked} />
+      <TaskForm form={form} clients={[DARAZ, NO_ADDRESS]} invoiceNumber={invoiceNumber} />
       <output data-testid="client-id">{form.watch('clientId')}</output>
       <output data-testid="merchant">{form.watch('merchant')}</output>
     </>
@@ -65,7 +65,7 @@ function Form({ initial, locked }: { initial?: Partial<TaskFormValues>; locked?:
 // TaskForm's services field (ClientServicesField) runs a query once a client is
 // picked, so the form needs a QueryClient. A fresh one per render keeps cache
 // out of the second case.
-function Harness(props: { initial?: Partial<TaskFormValues>; locked?: boolean }) {
+function Harness(props: { initial?: Partial<TaskFormValues>; invoiceNumber?: string }) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return (
     <QueryClientProvider client={qc}>
@@ -133,8 +133,11 @@ describe('the customer field', () => {
     expect(customerField()).toBeEnabled();
   });
 
-  it('is read-only on an order that can no longer be edited', () => {
-    render(<Harness initial={{ clientId: 'c2', merchant: 'Apple Express' }} locked />);
+  // Plan, Problem 1: "The customer can't be changed while the order is on an
+  // invoice." It used to lock with the whole form once the order had moved.
+  it('is read-only on an order that is on an invoice, and names the invoice', () => {
+    render(<Harness initial={{ clientId: 'c2', merchant: 'Apple Express' }} invoiceNumber="INV-12" />);
+    expect(screen.getByTestId('customer-locked')).toHaveTextContent('On invoice INV-12');
     expect(screen.getByTestId('picked-customer').textContent).toBe('Apple Express (APX)');
     expect(customerField()).toBeDisabled();
   });

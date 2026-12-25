@@ -15,6 +15,7 @@ import { AdditionalServicesProvider } from '@/store/AdditionalServicesProvider';
 import { FreightItemsProvider } from '@/store/FreightItemsProvider';
 import { ServiceLevelsProvider } from '@/store/ServiceLevelsProvider';
 import { ReinstateAssignProvider } from '@/features/opsLog/ReinstateAssignProvider';
+import { PinBacklogRunner } from '@/features/tasks/import/PinBacklogRunner';
 
 /**
  * Compose all app-wide providers.
@@ -45,6 +46,9 @@ import { ReinstateAssignProvider } from '@/features/opsLog/ReinstateAssignProvid
  * because a customer cancellation stands. It needs only the query client and
  * the toast, never the tasks store, so there is no cycle.
  *
+ * PinBacklogRunner sits under AuthProvider so that it stops at sign-out; it
+ * renders nothing.
+ *
  * The finance stores below remain in-memory fixtures — out of scope for the
  * consignment wiring.
  */
@@ -54,6 +58,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
       <BrowserRouter>
         <ToastProvider>
           <AuthProvider>
+            <PinBacklogRunner />
             <ChatProvider>
               <DispatchRealtimeProvider>
                 <UsersProvider>

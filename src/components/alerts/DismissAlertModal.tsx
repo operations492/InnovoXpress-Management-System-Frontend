@@ -21,6 +21,7 @@ export function DismissAlertModal({
   const [reason, setReason] = useState('');
   const ok = reason.trim().length >= 3;
   if (!alert) return null;
+  const about = alert.orders.length ? alert.driver?.name : alert.order?.orderNo;
 
   return (
     <Modal
@@ -42,7 +43,8 @@ export function DismissAlertModal({
       <div className="flex flex-col gap-3 text-sm">
         <p>
           <strong>{alertTitle(alert.rule)}</strong>
-          {alert.order ? <> · {alert.order.orderNo}</> : null}
+          {/* An alert about several orders is known by its driver. */}
+          {about ? <> · {about}</> : null}
         </p>
         <p className="text-muted-foreground">
           This closes the alert without the problem being fixed. Your reason is saved in the order's Task

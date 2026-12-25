@@ -6,12 +6,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button, Card, Icon, Modal, StatusChip, Tabs } from '@/ui';
-import { dash } from '@/domain/format';
-import { isEditable } from '@/domain/status';
+import { dash, mainNumber } from '@/domain/format';
 import type { HistoryEvent, Task } from '@/domain/types';
 import { ItemsEditor } from './ItemsEditor';
 import { PodPanel } from './PodPanel';
 import { OrderDocumentsCard } from './OrderDocumentsCard';
+import { NoProofChip } from './NoProofChip';
+import { OrderTitle } from './OrderTitle';
 import { PriorityChip } from './taskColumns';
 import { api } from '@/lib/api';
 import { openPdfInTab } from '@/lib/print';
@@ -21,9 +22,10 @@ import { alertHistoryEvents } from '@/domain/alerts';
 import { OpsLogPanel } from '@/features/opsLog/OpsLogPanel';
 import { OpsLogBanner } from '@/features/opsLog/OpsLogBanner';
 import { useOpsLog } from '@/features/opsLog/useOpsLog';
+import { OrderChatPanel } from '@/features/chat/components/OrderChatPanel';
 import { useTaskActions } from '../hooks/useTaskActions';
 
-export type ViewTaskTab = 'details' | 'pod' | 'quote' | 'opsLog';
+export type ViewTaskTab = 'details' | 'pod' | 'quote' | 'opsLog' | 'chat';
 
 const DEFAULT_TAB: ViewTaskTab = 'details';
 
@@ -47,13 +49,19 @@ function DetailRow({ label, children }: { label: string; children: React.ReactNo
   );
 }
 
-/** The Ops Log tab carries its live note count (retracted notes excluded), as the server totals it. */
-function tabsFor(opsTotal: number): Array<{ value: ViewTaskTab; label: string }> {
+/**
+ * The Ops Log tab carries its live note count (retracted notes excluded), as the server totals it; the
+ * Chat tab, the driver's unread messages. No count at all means order chat is switched off: no tab.
+ */
+function tabsFor(opsTotal: number, chatUnread: number | undefined): Array<{ value: ViewTaskTab; label: string }> {
   return [
     { value: 'details', label: 'Details' },
     { value: 'pod', label: 'Proof of Delivery' },
     { value: 'quote', label: 'Quoted price' },
     { value: 'opsLog', label: opsTotal > 0 ? `Ops Log (${opsTotal})` : 'Ops Log' },
+    ...(chatUnread === undefined
+      ? []
+      : [{ value: 'chat' as const, label: chatUnread > 0 ? `Chat (${chatUnread})` : 'Chat' }]),
   ];
 }
 
@@ -97,7 +105,12 @@ export function ViewTaskModal({ open, task, onClose, onEdit, onTrack, initialTab
   const opsLog = useOpsLog(open && task ? task.id : null);
   const opsNotes = opsLog.data?.data;
   const opsTotal = opsLog.data?.summary.total ?? 0;
-  const tabs = useMemo(() => tabsFor(opsTotal), [opsTotal]);
+  const chatUnread = task?.chatUnread;
+  // Opened on a chat that is switched off: the first tab, rather than none.
+  const shown = tab === 'chat' && chatUnread === undefined ? DEFAULT_TAB : tab;
+  // No number on the thread being read, or it would flicker with every message.
+  const tabCount = shown === 'chat' ? 0 : chatUnread;
+  const tabs = useMemo(() => tabsFor(opsTotal, tabCount), [opsTotal, tabCount]);
   const history = useMemo(() => {
     if (!task) return NO_HISTORY;
     const extra = [
@@ -148,7 +161,7 @@ export function ViewTaskModal({ open, task, onClose, onEdit, onTrack, initialTab
       open={open}
       onClose={onClose}
       width={1000}
-      title={`Consignment ${task.orderNo || task.id}`}
+      title={<OrderTitle order={task}>Consignment {mainNumber(task) || task.id}</OrderTitle>}
       /*
         Every action sits on the tab row, not in the footer. With the tabs at the
         top and the buttons at the bottom, an operator on the Proof of Delivery
@@ -158,7 +171,7 @@ export function ViewTaskModal({ open, task, onClose, onEdit, onTrack, initialTab
       */
       tabs={
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <Tabs value={tab} onChange={(v) => setTab(v as ViewTaskTab)} items={tabs} />
+          <Tabs wrap value={shown} onChange={(v) => setTab(v as ViewTaskTab)} items={tabs} />
           <div className="flex flex-wrap items-center justify-end gap-2 py-1.5">
             {printError && (
               <span className="text-[11px] text-destructive">{printError}</span>
@@ -200,10 +213,8 @@ export function ViewTaskModal({ open, task, onClose, onEdit, onTrack, initialTab
                 Driver live location
               </Button>
             )}
-            {/* Still opens the card once the order has moved: printing, documents and
-                status changes live there. It just no longer promises an edit. */}
             <Button variant="primary" size="sm" onClick={() => onEdit(task.id)}>
-              {isEditable(task.status) ? 'Edit Task' : 'Open Task Card'}
+              Edit Task
             </Button>
           </div>
         </div>
@@ -223,12 +234,19 @@ export function ViewTaskModal({ open, task, onClose, onEdit, onTrack, initialTab
         driverName={task.driverAssigned ? task.driver || null : null}
         onUnassign={unassignForCancellation}
       />
-      {tab === 'pod' ? (
+      {shown === 'pod' ? (
         <PodPanel consignmentId={task.id} orderNo={task.orderNo || task.id} />
-      ) : tab === 'quote' ? (
+      ) : shown === 'quote' ? (
         <OrderQuoteReadonly key={task.id} consignmentId={task.id} />
-      ) : tab === 'opsLog' ? (
-        <OpsLogPanel key={task.id} consignmentId={task.id} autoFocus={initialTab === 'opsLog'} />
+      ) : shown === 'opsLog' ? (
+        <OpsLogPanel
+          key={task.id}
+          consignmentId={task.id}
+          status={task.status}
+          autoFocus={initialTab === 'opsLog'}
+        />
+      ) : shown === 'chat' ? (
+        <OrderChatPanel key={task.id} consignmentId={task.id} />
       ) : (
       <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         {/* Left */}
@@ -238,7 +256,10 @@ export function ViewTaskModal({ open, task, onClose, onEdit, onTrack, initialTab
             <DetailRow label="External ID">{dash(task.externalId)}</DetailRow>
             <DetailRow label="Task Type">{task.type}</DetailRow>
             <DetailRow label="Task Status">
-              <StatusChip status={task.status} />
+              <span className="inline-flex flex-wrap items-center gap-1.5">
+                <StatusChip status={task.status} />
+                <NoProofChip task={task} />
+              </span>
             </DetailRow>
             <DetailRow label="Assigned To">
               {task.driverAssigned ? (

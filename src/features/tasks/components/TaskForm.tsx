@@ -47,10 +47,12 @@
  * the Iris vocabulary. The items grid is injected full-width below via
  * `itemsSlot` (real composition).
  */
-import { useState, type ChangeEvent, type ReactNode } from 'react';
+import { useId, useState, type ChangeEvent, type ReactNode } from 'react';
 import type { UseFormReturn } from 'react-hook-form';
 import { Card, Input, Select, Textarea } from '@/ui';
 import { cn } from '@/lib/utils';
+import { BARCODE_MAX, externalIdOnLabels, fitsBarcode, scanKey } from '@/domain/format';
+import type { OrderNumbers } from '@/domain/format';
 import type { TaskFormValues } from '@/domain/schemas';
 import type { ClientRefDto } from '@/lib/api';
 import { AddressField } from './AddressAutocomplete';
@@ -173,8 +175,11 @@ interface TaskFormProps {
    * Picking one never touches the sender.
    */
   clients?: readonly ClientRefDto[];
-  /** The order can no longer be edited: show its customer, read-only. */
-  customerLocked?: boolean;
+  /**
+   * The invoice this order is on, if any. Its customer cannot change then (the
+   * server refuses it), so the customer is shown read-only. The rest stays editable.
+   */
+  invoiceNumber?: string | null;
   /**
    * Active service levels as {value: id, label: name}. The select renders only
    * when this is given, so a screen that has not adopted it shows nothing new.
@@ -186,6 +191,11 @@ interface TaskFormProps {
    * request; move a pin and it is previewed afresh. Omitted for a new order.
    */
   savedDistance?: SavedDistance | null;
+  /**
+   * An existing order's saved numbers, to warn when its External ID is changed.
+   * Omitted for a new order, and when nothing is left to scan.
+   */
+  savedNumbers?: OrderNumbers | null;
 }
 
 export function TaskForm({
@@ -193,13 +203,15 @@ export function TaskForm({
   itemsSlot,
   clients,
   serviceLevelOptions,
-  customerLocked = false,
+  invoiceNumber = null,
   savedDistance = null,
+  savedNumbers = null,
 }: TaskFormProps) {
   const { watch, setValue } = form;
   const v = watch();
 
   const pickedClientId = v.clientId || null;
+  const customerLocked = !!invoiceNumber;
 
   /*
    * What the picker shows. The form holds the id and the name; the code comes
@@ -223,6 +235,19 @@ export function TaskForm({
   const customerInactive =
     !!v.clientId && !!clients?.length && !ref && lastPicked?.id !== v.clientId && !customerLocked;
 
+  /*
+   * Said, never enforced. An External ID a barcode can't hold is still a good
+   * External ID, and a wrong one must stay correctable after the labels are printed.
+   */
+  const externalIdNote = useId();
+  const barcodeNote = fitsBarcode(v.externalId)
+    ? null
+    : `A barcode can hold ${BARCODE_MAX} plain letters, digits and symbols at most, so the label's barcode will use our number.`;
+  const onLabels = savedNumbers && externalIdOnLabels(savedNumbers);
+  const oldLabelsNote =
+    onLabels && scanKey(v.externalId) !== scanKey(onLabels)
+      ? 'Labels printed with the old External ID will not scan. Print them again.'
+      : null;
 
   const text = (name: keyof TaskFormValues) => ({
     value: String(v[name] ?? ''),
@@ -251,8 +276,8 @@ export function TaskForm({
         <Stack>
           {/*
             A whole row of its own: a one-line search-and-dropdown box (plus the inline new-customer form when used),
-            which a fifth of the row could not hold. Read-only once the order has
-            moved, like the rest of an order that can no longer be edited.
+            which a fifth of the row could not hold. Read-only once the order is
+            on an invoice.
           */}
           <Field label="Customer" required group>
             <CustomerPicker
@@ -261,6 +286,11 @@ export function TaskForm({
               invalid={customerInvalid}
               disabled={customerLocked}
             />
+            {customerLocked && (
+              <p className="text-xs text-muted-foreground" data-testid="customer-locked">
+                On invoice {invoiceNumber}, so the customer cannot change.
+              </p>
+            )}
             {customerInactive && (
               <p className="text-xs text-muted-foreground" data-testid="customer-inactive">
                 No longer an active customer. The order keeps them unless you change it.
@@ -290,9 +320,22 @@ export function TaskForm({
               fills it with the order number it just allocated, so every order has
               one and nobody has to invent a format by hand.
             */}
-            <Field label="External ID" className={WIDE_ON_PHONE}>
-              <Input placeholder="Leave blank to use the order number" {...text('externalId')} />
-            </Field>
+            <div className={cn('flex min-w-0 flex-col gap-1.5', WIDE_ON_PHONE)}>
+              <Field label="External ID">
+                <Input
+                  placeholder="Leave blank to use the order number"
+                  aria-describedby={barcodeNote || oldLabelsNote ? externalIdNote : undefined}
+                  {...text('externalId')}
+                />
+              </Field>
+              {/* Outside the <label>, or the notes would become part of the field's name. */}
+              {(barcodeNote || oldLabelsNote) && (
+                <div id={externalIdNote} className="flex flex-col gap-1 text-xs text-warning">
+                  {barcodeNote && <p>{barcodeNote}</p>}
+                  {oldLabelsNote && <p>{oldLabelsNote}</p>}
+                </div>
+              )}
+            </div>
           </div>
 
           {/*

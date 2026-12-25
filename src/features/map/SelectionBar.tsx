@@ -9,7 +9,9 @@ import { Button, Icon } from '@/ui';
  */
 interface SelectionBarProps {
   count: number;
-  /** How many of the selection have a delivery pin — the only ones a route can plan. */
+  /** How many of the selection can be given a driver here. */
+  assignable: number;
+  /** How many of the selection are open with a delivery pin — the only ones a route can plan. */
   routable: number;
   /** How many of the selection are `ASSIGNED` — the only ones Unassign acts on. */
   unassignable: number;
@@ -28,6 +30,7 @@ interface SelectionBarProps {
 
 export function SelectionBar({
   count,
+  assignable,
   routable,
   unassignable,
   allAssigned,
@@ -49,7 +52,13 @@ export function SelectionBar({
 
       <span aria-hidden className="mx-1 h-5 w-px bg-border max-sm:hidden" />
 
-      <Button variant="utility" size="sm" className="max-sm:h-9" onClick={onAssign} disabled={busy}>
+      <Button
+        variant="utility"
+        size="sm"
+        className="max-sm:h-9"
+        onClick={onAssign}
+        disabled={busy || assignable < 1}
+      >
         <Icon name="user" size={14} />
         {allAssigned ? 'Change driver' : 'Assign'}
       </Button>
@@ -70,7 +79,8 @@ export function SelectionBar({
         size="sm"
         className="max-sm:h-9"
         onClick={onCreateRoute}
-        disabled={busy || routable < 2}
+        // One order is enough: it can be added to a route the driver already has.
+        disabled={busy || routable < 1}
       >
         <Icon name="navigation" size={14} />
         {allAssigned ? 'Route' : 'Assign & route'}

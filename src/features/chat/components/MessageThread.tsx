@@ -15,11 +15,23 @@ interface Props {
   conversationError: unknown;
   directory: ChatParticipantDto[];
   onOpenSettings: () => void;
+  /**
+   * Order chats only: when `conversation` was last read. Operators are sent no
+   * broadcast of an order's messages, so each new value looks for them.
+   */
+  checkedAt?: number;
 }
 
 /** Broadcast is best-effort, so the thread also polls slowly while visible. */
 const POLL_MS = 60_000;
 const READ_DEBOUNCE_MS = 700;
+
+const timeOf = (iso: string) =>
+  new Date(iso).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: businessTimeZone(),
+  });
 
 export function MessageThread({
   conversationId,
@@ -27,12 +39,16 @@ export function MessageThread({
   conversationError,
   directory,
   onOpenSettings,
+  checkedAt,
 }: Props) {
   const { user } = useAuth();
   const { connectionEpoch } = useChatStore();
   const { sendMessage, sending, sendFile, uploading } = useChatActions();
   const markRead = useMarkRead();
-  const reconcile = useReconcileMessages(conversationId);
+  /** Set on an order's chat, whose read mark and badge are one for all operators, and which can be closed. */
+  const order = conversation?.order;
+  const orderId = order?.consignmentId;
+  const reconcile = useReconcileMessages(conversationId, Boolean(orderId));
 
   const { data, isPending, error, fetchNextPage, hasNextPage, isFetchingNextPage } =
     useMessages(conversationId);
@@ -43,6 +59,7 @@ export function MessageThread({
   const scroller = useRef<HTMLDivElement | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
   const atBottom = useRef(true);
+  const lastTop = useRef(0);
   const restoreHeight = useRef<number | null>(null);
   const lastReadSent = useRef<string | null>(null);
   const readTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -55,12 +72,25 @@ export function MessageThread({
 
   const newest = messages[messages.length - 1] ?? null;
 
+  /**
+   * How far a reader has got. On an order's chat only a driver's message counts as
+   * unread, and every move of the mark makes all consoles read their order list
+   * again, so our own messages do not move it.
+   */
+  const toRead = useMemo(() => {
+    if (!order) return newest;
+    const staff = new Set(order.people.filter((p) => p.role !== 'driver').map((p) => p.id));
+    return messages.findLast((m) => m.type === 'TEXT' && m.senderId !== user.id && !staff.has(m.senderId)) ?? null;
+  }, [order, messages, newest, user.id]);
+
   /** Who said it — resolved from the directory, never from the payload. */
   const nameFor = useCallback(
     (senderId: string) => {
       if (senderId === user.id) return 'You';
       const member = conversation?.members.find((m) => m.userId === senderId);
       if (member) return member.user.name;
+      const wrote = conversation?.order?.people.find((p) => p.id === senderId);
+      if (wrote) return wrote.name;
       return directory.find((p) => p.id === senderId)?.name ?? 'Unknown';
     },
     [conversation, directory, user.id],
@@ -72,16 +102,43 @@ export function MessageThread({
     const el = scroller.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
+    lastTop.current = el.scrollTop;
     atBottom.current = true;
     setUnseen(0);
   }, []);
 
+  /** A photo gets its height only once it has loaded: a reader at the newest message stays there. */
+  const watchHeight = useCallback(
+    (list: HTMLUListElement) => {
+      if (typeof ResizeObserver === 'undefined') return;
+      const grown = new ResizeObserver(() => {
+        if (atBottom.current) scrollToBottom();
+      });
+      grown.observe(list);
+      return () => grown.disconnect();
+    },
+    [scrollToBottom],
+  );
+
+  /** The latest `flushRead`, for the timer below. */
+  const flushRef = useRef(() => {});
+  /** An order's chat is marked only once it is seen, so coming into view has to mark it. */
+  const readSoon = useCallback(() => {
+    if (!orderId || !atBottom.current) return;
+    if (readTimer.current) clearTimeout(readTimer.current);
+    readTimer.current = setTimeout(() => flushRef.current(), READ_DEBOUNCE_MS);
+  }, [orderId]);
+
   const onScroll = useCallback(() => {
     const el = scroller.current;
     if (!el) return;
-    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    // Further from the end without having moved up: the thread grew, the reader did not leave.
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 40) atBottom.current = true;
+    else if (el.scrollTop < lastTop.current) atBottom.current = false;
+    lastTop.current = el.scrollTop;
     if (atBottom.current) setUnseen(0);
-  }, []);
+    readSoon();
+  }, [readSoon]);
 
   // Older pages prepend at the top; without this the viewport jumps.
   useLayoutEffect(() => {
@@ -99,23 +156,24 @@ export function MessageThread({
 
   // Stick to the bottom only if the reader was already there; otherwise offer
   // a pill rather than yanking them away from what they were reading.
-  const previousCount = useRef(0);
+  // Older pages come in above the oldest message known so far, and are not new.
+  const known = useRef<{ oldest?: string; count: number }>({ count: 0 });
   useEffect(() => {
-    const grew = messages.length - previousCount.current;
-    previousCount.current = messages.length;
-    if (grew <= 0) return;
-
-    if (atBottom.current) scrollToBottom();
-    else if (restoreHeight.current === null) setUnseen((n) => n + grew);
-  }, [messages.length, scrollToBottom]);
-
-  useEffect(() => {
-    previousCount.current = 0;
+    known.current = { count: 0 };
     atBottom.current = true;
     setUnseen(0);
     setDraft('');
     lastReadSent.current = null;
   }, [conversationId]);
+  useEffect(() => {
+    const above = Math.max(0, messages.findIndex((m) => m.id === known.current.oldest));
+    const grew = messages.length - above - known.current.count;
+    known.current = { oldest: messages[0]?.id, count: messages.length };
+    if (grew <= 0) return;
+
+    if (atBottom.current) scrollToBottom();
+    else setUnseen((n) => n + grew);
+  }, [messages, scrollToBottom]);
 
   /* ---- read marker ----------------------------------------------- */
 
@@ -124,14 +182,18 @@ export function MessageThread({
       clearTimeout(readTimer.current);
       readTimer.current = null;
     }
-    const id = newest?.id;
+    const id = toRead?.id;
     if (!id || lastReadSent.current === id) return;
+    // This also runs on a plain re-render and when the thread closes. The mark of an
+    // order's chat is everyone's: never clear a message that nobody has seen.
+    if (orderId && (document.visibilityState !== 'visible' || !atBottom.current)) return;
     lastReadSent.current = id;
-    markRead.mutate({ id: conversationId, lastMessageId: id });
-  }, [conversationId, markRead, newest?.id]);
+    markRead.mutate({ id: conversationId, lastMessageId: id, consignmentId: orderId });
+  }, [conversationId, markRead, toRead?.id, orderId]);
+  flushRef.current = flushRead;
 
   useEffect(() => {
-    if (!newest) return;
+    if (!toRead) return;
     if (document.visibilityState !== 'visible') return;
     if (!atBottom.current) return;
 
@@ -139,7 +201,7 @@ export function MessageThread({
     return () => {
       if (readTimer.current) clearTimeout(readTimer.current);
     };
-  }, [newest, flushRead]);
+  }, [toRead, flushRead]);
 
   // Flush rather than cancel on unmount — cancelling would silently lose the
   // read for the last message the user actually saw.
@@ -151,11 +213,13 @@ export function MessageThread({
   // socket the client rejoins silently, and this is the only signal.
   useEffect(() => {
     void reconcile();
-  }, [reconcile, connectionEpoch]);
+  }, [reconcile, connectionEpoch, checkedAt]);
 
   useEffect(() => {
     const onVisible = () => {
-      if (document.visibilityState === 'visible') void reconcile();
+      if (document.visibilityState !== 'visible') return;
+      void reconcile();
+      readSoon();
     };
     document.addEventListener('visibilitychange', onVisible);
 
@@ -167,7 +231,7 @@ export function MessageThread({
       document.removeEventListener('visibilitychange', onVisible);
       clearInterval(timer);
     };
-  }, [reconcile]);
+  }, [reconcile, readSoon]);
 
   /* ---- send ------------------------------------------------------- */
 
@@ -212,7 +276,7 @@ export function MessageThread({
     <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
       <header className="flex h-12 flex-none items-center gap-3 border-b px-3 md:px-4 max-md:[&>button]:min-h-9 max-md:[&>button]:min-w-9">
         <span className="min-w-0 truncate text-sm font-semibold text-foreground">
-          {conversation?.name ?? '…'}
+          {order ? (order.driver?.name ?? 'No driver') : (conversation?.name ?? '…')}
         </span>
         {conversation?.type === 'SPACE' && (
           <>
@@ -246,11 +310,19 @@ export function MessageThread({
           <p className="text-sm text-destructive">Could not load messages.</p>
         )}
         {!isPending && messages.length === 0 && (
-          <p className="text-sm text-muted-foreground">No messages yet — say something.</p>
+          <p className="text-sm text-muted-foreground">
+            {order?.closed ? 'No messages yet.' : 'No messages yet — say something.'}
+          </p>
         )}
 
-        <ul aria-label="Messages" className="flex flex-col gap-2">
+        <ul ref={watchHeight} aria-label="Messages" className="flex flex-col gap-2">
           {messages.map((m) => {
+            if (m.type === 'SYSTEM')
+              return (
+                <li key={m.id} className="self-center px-2 text-center text-xs text-muted-foreground">
+                  {m.body} · {timeOf(m.createdAt)}
+                </li>
+              );
             const mine = m.senderId === user.id;
             return (
               <li
@@ -260,12 +332,7 @@ export function MessageThread({
                 <span className="flex min-w-0 max-w-full items-center gap-2 px-1">
                   {!mine && <Avatar name={nameFor(m.senderId)} size={20} />}
                   <span className="min-w-0 truncate font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
-                    {nameFor(m.senderId)} ·{' '}
-                    {new Date(m.createdAt).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      timeZone: businessTimeZone(),
-                    })}
+                    {nameFor(m.senderId)} · {timeOf(m.createdAt)}
                   </span>
                 </span>
                 {m.attachment && (
@@ -298,52 +365,56 @@ export function MessageThread({
         </div>
       )}
 
-      <div className="flex flex-none items-end gap-2 border-t p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-md:[&>button]:min-h-9 max-md:[&>button]:min-w-9 max-md:[&_textarea]:min-h-9 max-md:[&_textarea]:text-base [&_textarea]:min-w-0">
-        {/* Any file type, 5 MB — the server decides what may be previewed. */}
-        <input
-          ref={fileInput}
-          type="file"
-          className="hidden"
-          aria-label="Attach a file"
-          onChange={(e) => {
-            const chosen = e.target.files?.[0];
-            // Reset first, so picking the same file twice still fires.
-            e.target.value = '';
-            if (chosen) void attach(chosen);
-          }}
-        />
-        <IconButton
-          title="Attach a file"
-          aria-label="Attach a file"
-          disabled={uploading}
-          onClick={() => fileInput.current?.click()}
-        >
-          <Icon name="upload" size={18} />
-        </IconButton>
-        <Textarea
-          rows={1}
-          value={draft}
-          placeholder="Write a message"
-          aria-label="Message"
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              void submit();
-            }
-          }}
-          style={{ resize: 'none', maxHeight: 120 }}
-        />
-        <Button
-          variant="primary"
-          onClick={() => void submit()}
-          disabled={sending || draft.trim().length === 0}
-          aria-label="Send"
-          leadingIcon={<Icon name="send" size={15} />}
-        >
-          {sending ? 'Sending…' : 'Send'}
-        </Button>
-      </div>
+      {order?.closed ? (
+        <p className="flex-none border-t p-3 text-sm text-muted-foreground">{order.closed.message}</p>
+      ) : (
+        <div className="flex flex-none items-end gap-2 border-t p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-md:[&>button]:min-h-9 max-md:[&>button]:min-w-9 max-md:[&_textarea]:min-h-9 max-md:[&_textarea]:text-base [&_textarea]:min-w-0">
+          {/* Any file type, 5 MB — the server decides what may be previewed. */}
+          <input
+            ref={fileInput}
+            type="file"
+            className="hidden"
+            aria-label="Attach a file"
+            onChange={(e) => {
+              const chosen = e.target.files?.[0];
+              // Reset first, so picking the same file twice still fires.
+              e.target.value = '';
+              if (chosen) void attach(chosen);
+            }}
+          />
+          <IconButton
+            title="Attach a file"
+            aria-label="Attach a file"
+            disabled={uploading}
+            onClick={() => fileInput.current?.click()}
+          >
+            <Icon name="upload" size={18} />
+          </IconButton>
+          <Textarea
+            rows={1}
+            value={draft}
+            placeholder="Write a message"
+            aria-label="Message"
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                void submit();
+              }
+            }}
+            style={{ resize: 'none', maxHeight: 120 }}
+          />
+          <Button
+            variant="primary"
+            onClick={() => void submit()}
+            disabled={sending || draft.trim().length === 0}
+            aria-label="Send"
+            leadingIcon={<Icon name="send" size={15} />}
+          >
+            {sending ? 'Sending…' : 'Send'}
+          </Button>
+        </div>
+      )}
     </section>
   );
 }

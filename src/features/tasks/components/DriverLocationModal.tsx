@@ -19,7 +19,9 @@ import { Circle, MapContainer, Marker, TileLayer, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Button, Icon, Modal } from '@/ui';
+import { mainNumber } from '@/domain/format';
 import type { Task } from '@/domain/types';
+import { OrderTitle } from './OrderTitle';
 import { driverIcon, placeIcon } from '@/components/map/markers';
 import { POSITION_LIVE_SECONDS } from '@/features/map/hooks/useDriverPositions';
 import { useDriverLocation } from '../hooks/useDriverLocation';
@@ -75,7 +77,7 @@ export function DriverLocationModal({ open, task, onClose }: DriverLocationModal
       open={open}
       onClose={onClose}
       width={880}
-      title={`Driver live location — ${task.orderNo}`}
+      title={<OrderTitle order={task}>Driver live location — {mainNumber(task)}</OrderTitle>}
       footer={
         <Button variant="utility" size="sm" className="max-md:h-9" onClick={onClose}>
           Close

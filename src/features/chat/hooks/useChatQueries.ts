@@ -6,10 +6,11 @@ import {
   useQueryClient,
   type InfiniteData,
 } from '@tanstack/react-query';
-import { api } from '@/lib/api';
+import { ApiError, api } from '@/lib/api';
 import type { ChatConversationsResponse, ChatMessagesPage } from '@/lib/api';
 import {
   CHAT_CONVERSATIONS_KEY,
+  ORDER_CHAT_ROOT,
   applyIncomingMessage,
   chatMessagesKey,
   encodeCursor,
@@ -18,7 +19,9 @@ import {
   markConversationRead,
   newClientMessageId,
   newestMessage,
+  orderChatKey,
 } from '@/lib/chatCache';
+import { clearChatUnread } from '@/features/tasks/hooks/useTasks';
 
 /**
  * Server state for chat. Toast-free by design — toasts live in
@@ -43,6 +46,19 @@ export function useConversation(id: string | null) {
     queryKey: ['chat', 'conversation', id],
     queryFn: () => api.getChatConversation(id as string),
     enabled: Boolean(id),
+  });
+}
+
+/**
+ * The chat of one order. The `order.chat.changed` signal refreshes it; the 30 s
+ * check is the safety net, and pauses while the browser tab is hidden.
+ */
+export function useOrderChat(consignmentId: string) {
+  return useQuery({
+    queryKey: orderChatKey(consignmentId),
+    queryFn: () => api.openOrderChat(consignmentId),
+    staleTime: 0,
+    refetchInterval: 30_000,
   });
 }
 
@@ -85,13 +101,20 @@ export function useMessages(conversationId: string | null) {
 /* ------------------------------------------------------------------ */
 
 /**
+ * How far behind the newest message an order chat looks. Two people writing at
+ * the same moment can be saved out of order, and no broadcast brings operators
+ * the one that landed behind.
+ */
+const ORDER_OVERLAP_MS = 10_000;
+
+/**
  * Fetch everything newer than what we hold.
  *
  * The safety net for best-effort delivery: `realtime.send` swallows its own
  * failures server-side, so a dropped fan-out produces no error, no status
  * change and no event. Only an explicit poll or re-subscribe finds it.
  */
-export function useReconcileMessages(conversationId: string | null) {
+export function useReconcileMessages(conversationId: string | null, orderChat = false) {
   const qc = useQueryClient();
 
   return useCallback(async () => {
@@ -101,11 +124,19 @@ export function useReconcileMessages(conversationId: string | null) {
       chatMessagesKey(conversationId),
     );
     const newest = newestMessage(cache);
-    // Nothing loaded yet — the ordinary query is already doing this job.
-    if (!newest) return;
+    if (!newest) {
+      // Nothing loaded yet — the ordinary query is already doing this job. Not so
+      // for an order chat that loaded EMPTY: its first message is never broadcast
+      // to operators, so it is read again. (A load under way is not restarted.)
+      if (orderChat) await qc.invalidateQueries({ queryKey: chatMessagesKey(conversationId) });
+      return;
+    }
 
+    const from = orderChat
+      ? { createdAt: new Date(Date.parse(newest.createdAt) - ORDER_OVERLAP_MS).toISOString(), id: '0' }
+      : newest;
     const page = await api.listChatMessages(conversationId, {
-      after: encodeCursor(newest),
+      after: encodeCursor(from),
       limit: 100,
     });
     if (page.data.length === 0) return;
@@ -113,8 +144,9 @@ export function useReconcileMessages(conversationId: string | null) {
     qc.setQueryData(chatMessagesKey(conversationId), (old) =>
       insertMessages(old as InfiniteData<ChatMessagesPage> | undefined, page.data),
     );
-    void qc.invalidateQueries({ queryKey: CHAT_CONVERSATIONS_KEY });
-  }, [conversationId, qc]);
+    // An order chat has no row in the conversation list.
+    if (!orderChat) void qc.invalidateQueries({ queryKey: CHAT_CONVERSATIONS_KEY });
+  }, [conversationId, orderChat, qc]);
 }
 
 /* ------------------------------------------------------------------ */
@@ -125,6 +157,11 @@ const invalidateConversations = (qc: ReturnType<typeof useQueryClient>) => {
   void qc.invalidateQueries({ queryKey: CHAT_CONVERSATIONS_KEY });
 };
 
+/** The order was closed while its message box was open. Its chat says why, in place of the box. */
+const readWhyClosed = (qc: ReturnType<typeof useQueryClient>, e: unknown) => {
+  if (e instanceof ApiError && e.code === 'CHAT_CLOSED') void qc.invalidateQueries({ queryKey: [ORDER_CHAT_ROOT] });
+};
+
 export function useSendMessage() {
   const qc = useQueryClient();
 
@@ -133,6 +170,7 @@ export function useSendMessage() {
       // A client id makes a retry after a lost response idempotent: the server
       // returns the original message rather than posting a second one.
       api.sendChatMessage(id, { body, clientMessageId: newClientMessageId() }),
+    onError: (e) => readWhyClosed(qc, e),
     onSuccess: (message) => {
       // Shares insertMessage with the broadcast handler on purpose — the echo
       // can land before this promise resolves, and two dedupe paths would race.
@@ -176,6 +214,7 @@ export function useSendAttachment() {
       form.append('file', file);
       return api.sendChatAttachment(id, form);
     },
+    onError: (e) => readWhyClosed(qc, e),
     onSuccess: (message) => {
       qc.setQueryData(chatMessagesKey(message.conversationId), (old) =>
         insertMessage(old as InfiniteData<ChatMessagesPage> | undefined, message),
@@ -257,12 +296,14 @@ export function useMarkRead() {
   const qc = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ id, lastMessageId }: { id: string; lastMessageId: string }) =>
+    mutationFn: ({ id, lastMessageId }: { id: string; lastMessageId: string; consignmentId?: string }) =>
       api.markChatRead(id, lastMessageId),
     // Clear the badge immediately rather than after a round trip. The server
     // clamps the marker monotonically, so a stale id is harmless and a failure
     // is corrected by the next conversations refetch — never toast this.
-    onMutate: ({ id }) => {
+    onMutate: ({ id, consignmentId }) => {
+      // An order's chat has its badge on the order instead.
+      if (consignmentId) return clearChatUnread(qc, consignmentId);
       qc.setQueryData<ChatConversationsResponse>(CHAT_CONVERSATIONS_KEY, (old) =>
         markConversationRead(old, id),
       );

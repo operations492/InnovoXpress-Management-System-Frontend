@@ -121,6 +121,17 @@ export function isStandingCancellation(note: Pick<OpsNoteDto, 'kind' | 'withdraw
 }
 
 /** Client-side filter over the full (filter=all) list. */
+/**
+ * What lifting a standing cancellation does to the order itself, which the
+ * server decides from its status. Reinstate and Retract both lift it.
+ */
+export function reinstateEffect(status: string): string {
+  if (status === 'CANCELLED')
+    return 'the order goes back to Picked Up if its driver has the goods, otherwise to Unassigned';
+  if (status === 'FAILED') return 'the order stays Failed';
+  return 'drivers can be assigned again';
+}
+
 export function filterNotes(notes: readonly OpsNoteDto[], filter: OpsNotesFilter): OpsNoteDto[] {
   switch (filter) {
     case 'open':

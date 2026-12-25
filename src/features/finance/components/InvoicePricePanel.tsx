@@ -4,11 +4,13 @@ import { Button, Icon, type IconName } from '@/ui';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/state/AuthProvider';
 import { api, type EditInvoiceLinePayload, type InvoiceLineDto } from '@/lib/api';
+import { statusLabel } from '@/domain/status';
 import { Chip, CountChip } from './invoice-panel/invoiceUi';
 import { PriceTab } from './invoice-panel/PriceTab';
 import { JobDetailsTab } from './invoice-panel/JobDetailsTab';
 import { PriceHistoryTab } from './invoice-panel/PriceHistoryTab';
 import { RateCardDialog } from './rateCard/RateCardDialog';
+import { movedOffDelivered } from '../movedOffDelivered';
 
 /*
  * One job on an invoice, as the right-hand pane.
@@ -117,6 +119,14 @@ export function InvoicePricePanel({
   const versions: QuoteVersions = quotes.data?.versions ?? [];
   const canPick = isAdmin && editable && versions.length > 0;
 
+  /*
+   * Dispatch may move an order back, or fail or cancel it, after it was
+   * invoiced. The job stays here at the price it had: Reprice and both ways of
+   * switching between the card and the quote are off, and the reason is said.
+   */
+  const moved = movedOffDelivered(line);
+  const movedReason = `${line.consignment.orderNo} is no longer Delivered. Its price is kept as invoiced.`;
+
   // Fetched only once the tab is first opened: most jobs are opened to read a
   // price, not to audit how it got there. After that it stays live, so a
   // price change refetches it and the tab's count keeps up.
@@ -171,6 +181,7 @@ export function InvoicePricePanel({
             <span className="truncate font-mono text-[16px] font-semibold text-foreground">
               {line.consignment.orderNo}
             </span>
+            {moved && <Chip tone="danger">No longer Delivered</Chip>}
             {line.rateCard && line.rateCardPriced !== false ? (
               // The card recorded for the job opens on click, blue when it priced the job and amber when it priced nothing, so the missing rate can be added there.
               <button
@@ -217,7 +228,8 @@ export function InvoicePricePanel({
               <Button
                 variant="utility"
                 size="sm"
-                disabled={busy}
+                disabled={busy || moved}
+                title={moved ? movedReason : undefined}
                 leadingIcon={<Icon name="refresh" size={13} />}
                 onClick={onReprice}
               >
@@ -245,14 +257,26 @@ export function InvoicePricePanel({
           {line.consignment.receiver.city}
         </p>
 
+        {/* In words as well as on the buttons: a disabled control's title
+            never reaches keyboard and touch users. */}
+        {moved && (
+          <p className="mt-2.5 flex items-start gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[12px] text-amber-800">
+            <Icon name="note" size={13} className="mt-px shrink-0" />
+            <span>
+              {`This order is now ${statusLabel(line.consignment.status)}, no longer Delivered. Its price is kept as invoiced`}
+              {editable ? ', so Reprice and the card and quote switches are off.' : '.'}
+            </span>
+          </p>
+        )}
+
         {/* Said, never acted on: keeping the price already charged is as
             valid a choice as repricing, so Reprice stays the user's call. */}
         {line.cardChanged && (
           <p className="mt-2.5 flex items-start gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[12px] text-amber-800">
             <Icon name="refresh" size={13} className="mt-px shrink-0" />
             <span>
-              The rate card changed after this job was priced. Reprice to use the new prices, or
-              keep the current price.
+              The rate card changed after this job was priced.
+              {!moved && ' Reprice to use the new prices, or keep the current price.'}
             </span>
           </p>
         )}
@@ -267,7 +291,13 @@ export function InvoicePricePanel({
               </Chip>
             )}
             {canPick && (
-              <QuotePicker line={line} versions={versions} busy={busy} onPick={onPickQuote} />
+              <QuotePicker
+                line={line}
+                versions={versions}
+                busy={busy}
+                refused={moved ? movedReason : undefined}
+                onPick={onPickQuote}
+              />
             )}
           </div>
         )}
@@ -340,7 +370,8 @@ export function InvoicePricePanel({
             line={line}
             editable={editable}
             busy={busy}
-            isAdmin={isAdmin}
+            // Without the switch each row says in words where its price comes from.
+            isAdmin={isAdmin && !moved}
             onSave={onSave}
             onSwitchSource={onSwitchSource}
           />
@@ -375,11 +406,14 @@ function QuotePicker({
   line,
   versions,
   busy,
+  refused,
   onPick,
 }: {
   line: InvoiceLineDto;
   versions: QuoteVersions;
   busy: boolean;
+  /** Why this job may not be priced again; the picker is then disabled. */
+  refused?: string;
   onPick: (quoteId: string | null) => void;
 }) {
   const id = useId();
@@ -399,7 +433,8 @@ function QuotePicker({
       <select
         id={id}
         value={value}
-        disabled={busy}
+        disabled={busy || refused !== undefined}
+        title={refused}
         onChange={(e) => onPick(e.target.value === CARD_ONLY ? null : e.target.value)}
         className="h-7 min-w-0 rounded-md border border-input bg-card px-2 text-[12px] text-foreground shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
       >

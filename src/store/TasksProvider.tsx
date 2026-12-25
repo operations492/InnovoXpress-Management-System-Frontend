@@ -1,11 +1,13 @@
 /**
- * The consignment store, backed by the real API.
+ * The consignment writes, backed by the real API.
  *
- * The public shape is the fixture era's on purpose — every consumer (`useTasks`,
- * `useTaskActions`, the modals) kept working without edits — minus bulk update
+ * The public shape is the fixture era's on purpose — every consumer
+ * (`useTaskActions`, the modals) kept working without edits — minus bulk update
  * and delete, which only ever had no-op bodies because the backend has neither.
- * What changed is underneath: a TanStack Query cache instead of a useReducer
- * over SEED_TASKS.
+ *
+ * The list itself is read by `useTasks`, only while the table is open. This
+ * provider is mounted on every page, and each change would cost every open
+ * console a read of 500 orders nobody is looking at.
  *
  * Mutations do not hand-roll rollback. Each one invalidates the query on success
  * and lets the cache be the single source of truth; a failed write simply never
@@ -15,21 +17,20 @@ import { createContext, useContext, useMemo } from 'react';
 import type { ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import type { BulkUnassignResultDto } from '@/lib/api';
+import type { BulkUnassignResultDto, ConsignmentDto } from '@/lib/api';
 import type { Task, TaskItem } from '@/domain/types';
+import { nameSome } from '@/domain/format';
 import type { TaskStatus } from '@/domain/status';
 import type { TaskFormValues } from '@/domain/schemas';
-import { detailToTask, summaryToTask, toConsignmentPayload } from '@/domain/mappers';
-import type { SummaryRow } from '@/domain/mappers';
+import { detailToTask, toConsignmentPayload } from '@/domain/mappers';
+import { opsLogKey } from '@/features/opsLog/useOpsLog';
+import { assignMany, unassignMany } from './bulkOrders';
 
 export const CONSIGNMENTS_KEY = ['consignments'] as const;
 export const DRIVERS_KEY = ['drivers'] as const;
 export const REFERENCE_KEY = ['reference'] as const;
 /** An order's quotes are `[...CONSIGNMENT_QUOTES_KEY, id]`; the server derives `locked` from its status. */
 export const CONSIGNMENT_QUOTES_KEY = ['consignment-quotes'] as const;
-
-/** One page is plenty at this volume; filtering stays client-side in derive.ts. */
-const PAGE_SIZE = 100;
 
 /**
  * `Error.name` of a bulk assign that left some orders unassigned. Its message is
@@ -39,9 +40,6 @@ const PAGE_SIZE = 100;
 export const PARTIAL_ASSIGN_ERROR = 'PartialAssignError';
 
 interface TasksStore {
-  tasks: Task[];
-  loading: boolean;
-  error: Error | null;
   /** `onError` is optional and additive: existing callers keep their fire-and-forget call. */
   assign: (ids: string[], driverId: string, onError?: (error: unknown) => void) => void;
   unassign: (id: string) => void;
@@ -49,27 +47,35 @@ interface TasksStore {
   unassignMany: (ids: string[]) => Promise<BulkUnassignResultDto>;
   changeStatus: (id: string, status: TaskStatus) => Promise<void>;
   create: (values: TaskFormValues, items: TaskItem[]) => Promise<Task>;
-  update: (id: string, values: TaskFormValues, items: TaskItem[]) => Promise<Task>;
+  /** `editReason` is required by the server once the order has started, and ignored before. */
+  update: (id: string, values: TaskFormValues, items: TaskItem[], editReason?: string) => Promise<Task>;
   assigning: boolean;
 }
 
 const TasksContext = createContext<TasksStore | null>(null);
 
+/**
+ * A save replaces the whole receiver, and the pin of an imported order is looked up
+ * after the order exists: one that landed since the form was filled would be wiped,
+ * with its postcode, and nothing looks it up again. So a form without a pin asks first.
+ */
+async function withFoundPin(id: string, values: TaskFormValues): Promise<TaskFormValues> {
+  if (values.destLat !== null) return values;
+  const { receiver } = await api.getConsignment(id);
+  if (receiver.lat == null || receiver.lng == null) return values;
+  // Someone else moved the order meanwhile: their pin is not this address.
+  if (receiver.line1.trim() !== values.dest.trim() || receiver.city.trim() !== values.destCity.trim()) return values;
+  return {
+    ...values,
+    destLat: receiver.lat,
+    destLng: receiver.lng,
+    destProvince: values.destProvince.trim() || (receiver.province ?? ''),
+    destPostcode: values.destPostcode.trim() || (receiver.postcode ?? ''),
+  };
+}
+
 export function TasksProvider({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
-
-  const list = useQuery({
-    queryKey: CONSIGNMENTS_KEY,
-    queryFn: async () => {
-      const res = await api.listConsignments({ pageSize: PAGE_SIZE, sort: 'createdAt', order: 'desc' });
-      return (res.data as SummaryRow[]).map(summaryToTask);
-    },
-    // Live updates arrive through DispatchRealtimeProvider (Supabase Realtime).
-    // Broadcast is best-effort, so this slow poll is the safety net, not the
-    // mechanism; it pauses while the tab is hidden.
-    refetchInterval: 90_000,
-    refetchIntervalInBackground: false,
-  });
 
   // Kept warm for the forms' customer list and service levels. The payload no
   // longer needs it: the customer travels as the id the picker chose.
@@ -79,10 +85,14 @@ export function TasksProvider({ children }: { children: ReactNode }) {
     staleTime: 5 * 60_000, // clients and drivers barely change
   });
 
-  /** Both caches: assigning changes an order AND a driver's load. */
+  /**
+   * Assigning changes an order AND a driver's load, and it can take the order off a
+   * planned route. Editing an address or a deadline changes what a route shows.
+   */
   const invalidateAll = () => {
     void qc.invalidateQueries({ queryKey: CONSIGNMENTS_KEY });
     void qc.invalidateQueries({ queryKey: DRIVERS_KEY });
+    void qc.invalidateQueries({ queryKey: ['routes'] });
   };
 
   const assignM = useMutation({
@@ -92,14 +102,11 @@ export function TasksProvider({ children }: { children: ReactNode }) {
         await api.assignDriver(first, driverId);
         return;
       }
-      // One request for the whole selection; the server assigns what it can and
-      // names each order it refused, so a partial result is reported, not hidden.
-      const res = await api.assignBulk(ids, driverId);
-      if (res.failed.length > 0) {
-        const assigned = res.assigned.length;
-        const requested = assigned + res.failed.length;
-        const misses = res.failed.map((f) => `${f.orderNo ?? f.id} (${f.message})`).join('; ');
-        const err = new Error(`${assigned} of ${requested} assigned. Not assigned: ${misses}`);
+      // The server assigns what it can and names each order it refused, so a
+      // partial result is reported, not hidden.
+      const { failed, counts } = await assignMany(ids, driverId);
+      if (failed.length > 0) {
+        const err = new Error(`${counts.assigned} of ${counts.requested} assigned. Not assigned: ${nameSome(failed)}`);
         err.name = PARTIAL_ASSIGN_ERROR;
         throw err;
       }
@@ -114,8 +121,9 @@ export function TasksProvider({ children }: { children: ReactNode }) {
   });
 
   const unassignManyM = useMutation({
-    mutationFn: (ids: string[]) => api.unassignBulk(ids),
-    onSuccess: invalidateAll,
+    mutationFn: unassignMany,
+    // Settled, because a later request can fail after an earlier one went through.
+    onSettled: invalidateAll,
   });
 
   const statusM = useMutation({
@@ -136,16 +144,37 @@ export function TasksProvider({ children }: { children: ReactNode }) {
   });
 
   const updateM = useMutation({
-    mutationFn: ({ id, values, items }: { id: string; values: TaskFormValues; items: TaskItem[] }) =>
-      api.updateConsignment(id, toConsignmentPayload(values, items)),
-    onSuccess: invalidateAll,
+    mutationFn: async ({
+      id,
+      values,
+      items,
+      editReason,
+    }: {
+      id: string;
+      values: TaskFormValues;
+      items: TaskItem[];
+      editReason?: string;
+    }) =>
+      api.updateConsignment(id, {
+        ...toConsignmentPayload(await withFoundPin(id, values), items),
+        // An emptied External ID has to be said: left out, the server keeps the old
+        // one. Null puts our own number back.
+        ...(values.externalId?.trim() === '' ? { clientReference: null } : {}),
+        ...(editReason ? { editReason } : {}),
+      }),
+    onSuccess: (dto, { id, editReason }) => {
+      // The answer is the whole order. Without it, a card opened again soon would
+      // show the values from before, and saving that would write them back. The
+      // unread chat count comes with a read only, so it stays as it was.
+      qc.setQueryData<ConsignmentDto>(['consignment', id], (old) => ({ chatUnread: old?.chatUnread, ...dto }));
+      invalidateAll();
+      // The server writes the reason and what changed into the order's Ops Log.
+      if (editReason) void qc.invalidateQueries({ queryKey: opsLogKey(id) });
+    },
   });
 
   const value = useMemo<TasksStore>(
     () => ({
-      tasks: list.data ?? [],
-      loading: list.isLoading,
-      error: (list.error as Error | null) ?? null,
       assigning: assignM.isPending || unassignM.isPending || unassignManyM.isPending,
 
       // One id keeps the single-order endpoint; a selection goes through
@@ -164,15 +193,15 @@ export function TasksProvider({ children }: { children: ReactNode }) {
         const dto = await createM.mutateAsync({ values, items });
         return detailToTask(dto);
       },
-      update: async (id, values, items) => {
-        const dto = await updateM.mutateAsync({ id, values, items });
+      update: async (id, values, items, editReason) => {
+        const dto = await updateM.mutateAsync({ id, values, items, editReason });
         return detailToTask(dto);
       },
 
       // There is no remove: deleting a consignment is not an API the backend
       // exposes — orders are operational history, not rows to remove.
     }),
-    [list.data, list.isLoading, list.error, assignM, unassignM, unassignManyM, statusM, createM, updateM],
+    [assignM, unassignM, unassignManyM, statusM, createM, updateM],
   );
 
   return <TasksContext.Provider value={value}>{children}</TasksContext.Provider>;

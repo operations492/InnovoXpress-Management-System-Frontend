@@ -122,6 +122,8 @@ export interface DataTableProps<Row> {
   rowKey?: (row: Row, index: number) => string | number;
   onToggleRow?: (key: string | number, row: Row) => void;
   onToggleAll?: () => void;
+  /** The header checkbox, when the rows are one page of a longer list. Default: worked out from `rows`. */
+  headerChecked?: boolean | 'indeterminate';
   emptyText?: string;
   style?: CSSProperties;
   /** Extra classes for one row, e.g. tinting high-priority jobs. */
@@ -139,6 +141,7 @@ export function DataTable<Row>({
   rowKey,
   onToggleRow,
   onToggleAll,
+  headerChecked,
   emptyText = 'No data available',
   style,
   rowClassName,
@@ -155,7 +158,7 @@ export function DataTable<Row>({
             {selectable && (
               <TableHead className="w-9">
                 <ShCheckbox
-                  checked={allChecked ? true : someChecked ? 'indeterminate' : false}
+                  checked={headerChecked ?? (allChecked ? true : someChecked ? 'indeterminate' : false)}
                   onCheckedChange={() => onToggleAll?.()}
                   aria-label="Select all rows"
                 />
@@ -423,11 +426,13 @@ export interface TabsProps {
   value: string;
   onChange?: (key: string) => void;
   style?: CSSProperties;
+  /** Onto a second line where there is no room, instead of past the edge. */
+  wrap?: boolean;
 }
-export function Tabs({ items, value, onChange, style }: TabsProps) {
+export function Tabs({ items, value, onChange, style, wrap }: TabsProps) {
   return (
     <ShTabs value={value} onValueChange={onChange} style={style}>
-      <TabsList>
+      <TabsList className={wrap ? 'h-auto! flex-wrap' : undefined}>
         {items.map((it) => {
           const v = typeof it === 'string' ? it : it.value;
           const label = typeof it === 'string' ? it : it.label;

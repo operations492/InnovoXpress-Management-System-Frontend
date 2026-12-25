@@ -32,7 +32,7 @@ export function MapLegend({ mode, driver }: MapLegendProps) {
   }
 
   /*
-   * Eight statuses, six swatches: the two "en route" states share a hue and so do
+   * Ten statuses, eight swatches: the two "en route" states share a hue and so do
    * the two "arrived" ones. That is a design decision, not a shortfall — the pair
    * means the same thing at either end of the job — so the legend groups them
    * rather than repeating a colour twice.

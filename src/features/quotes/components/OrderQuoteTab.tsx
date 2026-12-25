@@ -99,7 +99,7 @@ export function OrderQuoteTab({
 
       {data.locked ? (
         <>
-          <QuoteNote tone="info">Quotes are locked — the driver is on the way.</QuoteNote>
+          <QuoteNote tone="info">Quotes are locked. They can be changed only while the order is Unassigned or Assigned.</QuoteNote>
           {current ? (
             <SavedQuoteView quote={current} />
           ) : (

@@ -1,6 +1,6 @@
 /**
  * Lifecycle status chip — an Iris soft-tint pill (dot + label) whose color is
- * driven by domain/status.ts (the single source for the 8-status vocabulary).
+ * driven by domain/status.ts (the single source for the status vocabulary).
  * When `onClick` is provided it renders as a real <button> so the status cell is
  * keyboard-accessible.
  */
