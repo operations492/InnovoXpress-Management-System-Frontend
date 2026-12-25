@@ -9,6 +9,7 @@
 import { supabase } from './supabase';
 import type { SignatureField } from '@/features/clients/components/signatureSpots';
 import type { AlertDto, AlertEventDto } from '@/domain/alerts';
+import type { TaskStatus } from '@/domain/status';
 
 const BASE = (import.meta.env.VITE_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
 
@@ -132,6 +133,9 @@ const patch = <T,>(path: string, body: unknown) =>
   request<T>(path, { method: 'PATCH', body: JSON.stringify(body) });
 const del = <T,>(path: string) => request<T>(path, { method: 'DELETE' });
 
+/** Long enough for a server that is still waking up. */
+const SAVE_PINS_LIMIT_MS = 60_000;
+
 /* ------------------------------------------------------------------ wire types */
 
 export interface ClientDto {
@@ -236,7 +240,7 @@ export interface DriverDto {
   shiftEndedAt: string | null;
   /** Short-lived signed link, null until a photo is uploaded. */
   photoUrl: string | null;
-  /** The generated app sign-in address; null only for a driver with no login. */
+  /** The app sign-in address; null only for a driver with no login. */
   loginEmail: string | null;
 }
 
@@ -301,6 +305,8 @@ export interface TimelineDto {
   actorEmail: string | null;
   note: string | null;
   recordedAt: string;
+  /** Set by dispatch rather than the ordinary flow; `note` is then the reason given. */
+  isOverride?: boolean;
 }
 
 export interface PartyDto {
@@ -391,6 +397,18 @@ export interface PodLegDto {
   scanMethod?: 'SCANNED' | 'KEYED' | null;
   /** Set when one signature covered several orders (a route's batch pickup). */
   batch?: { id: string; size: number } | null;
+}
+
+/**
+ * A proof that no longer counts, because the order was moved back or its driver
+ * changed. Kept in history with why it was replaced; its files stay readable.
+ */
+export interface EarlierProofDto extends Omit<PodLegDto, 'replacedAt' | 'batch'> {
+  id: string;
+  supersededAt: string;
+  supersededReason: string | null;
+  /** True when it arrived after dispatch had corrected the order, and so went straight into history. */
+  neverCounted: boolean;
 }
 
 /** The two kinds of paperwork an order can carry. */
@@ -529,7 +547,13 @@ export interface ConsignmentDto {
   additionalServices: Array<{ id: string; name: string }>;
   items: ItemDto[];
   totals: ItemTotalsDto;
+  /** Current proofs only; the ones kept in history come from getPod. */
   proofs: Array<{ leg: string; capturedAt: string }>;
+  proofLegs?: Array<PodLegDto['leg']>;
+  /** The invoice this order is on, null when none. Operators only. */
+  invoiceNumber?: string | null;
+  /** Unread driver messages in the order's chat. Absent while order chat is switched off. */
+  chatUnread?: number;
   timeline: TimelineDto[];
   /** True when a release letter is on file for this order. */
   hasReleaseLetter?: boolean;
@@ -581,7 +605,8 @@ export interface ChatMemberDto {
 /** GET /api/chat/conversations/:id — the full record, members included. */
 export interface ChatConversationDto {
   id: string;
-  type: 'DIRECT' | 'SPACE';
+  /** An `ORDER` chat comes from `openOrderChat` only; the conversation list leaves it out. */
+  type: 'DIRECT' | 'SPACE' | 'ORDER';
   /** A DIRECT thread has no stored name; the server labels it per viewer. */
   name: string;
   description: string | null;
@@ -592,6 +617,21 @@ export interface ChatConversationDto {
   lastMessageAt: string | null;
   createdAt: string;
   updatedAt: string;
+  /** On an `ORDER` chat only. */
+  order?: OrderChatBlockDto;
+}
+
+/** What an order's chat says on top of an ordinary conversation. */
+export interface OrderChatBlockDto {
+  consignmentId: string;
+  /** The order's main number. */
+  number: string;
+  /** The driver the order is with now, who can read and write here. */
+  driver: { id: string; name: string } | null;
+  /** Why nobody can write now, in words for the message box. Null while the chat is open. */
+  closed: { code: 'FAILED' | 'CANCELLED' | 'NO_DRIVER' | 'NO_LOGIN' | 'NOT_SENT'; message: string } | null;
+  /** Everyone who wrote here. Operators and past drivers are no members, so their names come from this. */
+  people: Array<{ id: string; name: string; role: UserRole }>;
 }
 
 /** GET /api/chat/conversations — slim rows: no members, no messages. */
@@ -668,6 +708,8 @@ export interface ChatAttachmentLinksDto {
 export interface MapPinDto {
   id: string;
   orderNo: string;
+  /** The client's own number for the order. Optional so an older backend still type-checks. */
+  clientReference?: string | null;
   status: string;
   taskType: string;
   priority: string;
@@ -692,6 +734,8 @@ export interface MapPinDto {
   deliverAfter: string;
   deliverBefore: string;
   driver: { id: string; name: string; colorIndex: number } | null;
+  /** The unfinished route the order is on, or null. Optional like `clientReference`. */
+  route?: RouteRefDto | null;
 }
 
 export interface MapPinsResponse {
@@ -802,11 +846,22 @@ export interface DriverRouteDto {
 
 /* ------------------------------------------------------- planned routes */
 
+/** The unfinished route an order is on. An order is on one at most. */
+export interface RouteRefDto {
+  id: string;
+  /** 1, 2, 3… for one driver on one day. Never reused, so a cancelled Route 2 leaves a gap. */
+  routeNo: number;
+  /** The business day the route was created, YYYY-MM-DD. Null only on one from before routes had numbers. */
+  routeDate: string | null;
+}
+
 /** One drop on a plan. `issues` is derived server-side on every read. */
 export interface RouteStopDto {
   seq: number;
   consignmentId: string;
   orderNo: string;
+  /** The client's own number for the order. Optional so an older backend still type-checks. */
+  clientReference?: string | null;
   status: string;
   priority: string;
   receiverName: string;
@@ -827,7 +882,13 @@ export interface RouteStopDto {
 export interface RouteDto {
   id: string;
   driver: { id: string; name: string; code: string | null; mapColorIndex: number | null };
-  status: 'ACTIVE' | 'SUPERSEDED';
+  /** See `RouteRefDto`. */
+  routeNo: number;
+  routeDate: string | null;
+  /** How Google chooses the order: deliver-before times first, or only the least driving. */
+  meetDeadlines: boolean;
+  /** COMPLETED closes by itself once every stop is delivered; read-only from then on. */
+  status: 'ACTIVE' | 'SUPERSEDED' | 'COMPLETED';
   /** Send back with a reorder. A mismatch means someone else edited it first. */
   version: number;
   start: { lat: number; lng: number; label: string | null };
@@ -861,15 +922,97 @@ export interface RouteDto {
   calculatedAt?: string | null;
 }
 
+/** A stop planned to be reached after its Deliver before. Driving time only. */
+export interface LateStopDto {
+  consignmentId: string;
+  orderNo: string;
+  clientReference?: string | null;
+  arrivesAt: string;
+  dueAt: string;
+}
+
+/** A stop Google could not place. It stays on the route, last. */
+export interface UnplacedStopDto {
+  consignmentId: string;
+  orderNo: string;
+  clientReference?: string | null;
+}
+
+/**
+ * What one planning call found. Not stored on the server: only the answer of a
+ * request that asked Google carries it, never a plain read. The hook keeps it.
+ */
+export interface PlanFindings {
+  late?: LateStopDto[];
+  unplaced?: UnplacedStopDto[];
+}
+
+/** The answer of planning, adding to, recalculating or reordering a route. */
+export type PlannedRouteDto = RouteDto & PlanFindings;
+
+/** GET /api/routes/driver/:driverId */
+export interface DriverRoutesDto {
+  /** Every unfinished route, whatever its day, then the ones finished today. */
+  routes: RouteDto[];
+  /** What the next route will be called. Not countable here: cancelled routes keep their number. */
+  nextRouteNo: number;
+}
+
+/** POST /api/routes/plan: gives the orders to the driver and plans the route, or saves nothing. */
+export interface PlanRouteInput {
+  driverId: string;
+  /** At least 2 for a new route, 1 when adding. */
+  consignmentIds: string[];
+  /** Both to add to that route, neither for a new one. */
+  routeId?: string;
+  version?: number;
+  /**
+   * The orders the operator was told will leave another driver or another route.
+   * One that must move and is not in here is refused, so nothing moves unseen.
+   */
+  moveIds: string[];
+  /** Required for a new route. Refused with `routeId`: a route keeps its own start and end. */
+  start?: RoutePlaceInput;
+  end?: RoutePlaceInput;
+  meetDeadlines: boolean;
+  /** One per press of the button. The same key again returns the route already made. */
+  clientKey: string;
+}
+
+/** `details` of a 409 `ORDERS_CHANGED`: the orders in the way, each with why, in words. */
+export interface OrdersChangedDetails {
+  orders: { id: string; orderNo: string | null; clientReference?: string | null; reason: string }[];
+}
+
+/** DELETE /api/routes/:id. `cancel` also cancels the undelivered orders and needs a reason (3 to 500). */
+export interface CancelRouteInput {
+  version: number;
+  orders: 'unassign' | 'cancel';
+  reason?: string;
+}
+
+export interface CancelRouteResultDto {
+  routeId: string;
+  routeNo: number;
+  unassigned: number;
+  cancelled: number;
+  /** Already on the van: these stay with the driver as normal jobs. */
+  kept: number;
+}
+
 /** What the optimiser WOULD do. Applying it is a separate reorder. */
-export interface RouteOptimiseDto {
+export interface RouteOptimiseDto extends PlanFindings {
   routeId: string;
   consignmentIds: string[];
   version: number;
+  /** The choice this was worked out with. Applying saves it on the route. */
+  meetDeadlines: boolean;
+  /** The same visiting order as now. The choice may still differ from the route's. */
   unchanged: boolean;
   current: { distanceM: number | null; durationS: number | null };
   /** Null when the engine could not measure the proposed order. */
   proposed: { distanceM: number | null; durationS: number | null };
+  /** Negative when it takes longer, which meeting delivery times can. */
   saves: { distanceM: number | null; durationS: number | null };
 }
 
@@ -880,7 +1023,7 @@ export interface RouteOptimiseDto {
 export interface BulkAssignResultDto {
   driverId: string;
   assigned: string[];
-  failed: Array<{ id: string; orderNo: string | null; code: string; message: string }>;
+  failed: Array<{ id: string; orderNo: string | null; clientReference?: string | null; code: string; message: string }>;
   counts: { requested: number; assigned: number; failed: number };
 }
 
@@ -894,8 +1037,29 @@ export interface ImportConsignmentsResultDto {
 /** Bulk unassign, reported per order like bulk assign — no rollback. */
 export interface BulkUnassignResultDto {
   unassigned: string[];
-  failed: Array<{ id: string; orderNo: string | null; code: string; message: string }>;
+  failed: Array<{ id: string; orderNo: string | null; clientReference?: string | null; code: string; message: string }>;
   counts: { requested: number; unassigned: number; failed: number };
+}
+
+/** A status set by dispatch, for 1 to 200 orders. The server rejects unknown keys. */
+export interface OverrideStatusInput {
+  consignmentIds: string[];
+  status: TaskStatus;
+  reason: string;
+  /** For the orders that have no driver; for every order when `driverForAll` is set. */
+  driverId?: string;
+  driverForAll?: boolean;
+  /** Bring back a proof kept in history for each stop the new status counts as done. */
+  useEarlierProofs?: boolean;
+}
+
+/** Reported per order like bulk assign, no rollback. `skipped` were already as asked. */
+export interface OverrideResultDto {
+  status: TaskStatus;
+  updated: string[];
+  skipped: string[];
+  failed: Array<{ id: string; orderNo: string | null; clientReference?: string | null; code: string; message: string }>;
+  counts: { requested: number; updated: number; skipped: number; failed: number };
 }
 
 export interface RoutePlaceInput {
@@ -1288,10 +1452,41 @@ export const api = {
 
   createConsignment: (payload: unknown) => post<ConsignmentDto>('/api/consignments', payload),
 
-  /** Bulk create from an Excel sheet; each row is a create payload, partial success. */
-  importConsignments: (rows: unknown[]) =>
-    post<ImportConsignmentsResultDto>('/api/consignments/import', { rows }),
+  /**
+   * Bulk create from an Excel sheet; each row is a create payload, partial success.
+   * One key per row, the same on every retry: a row already saved comes back as the order it made.
+   */
+  importConsignments: (rows: unknown[], keys: string[]) =>
+    post<ImportConsignmentsResultDto>('/api/consignments/import', { rows, keys }),
 
+  /**
+   * Delivery pins found after the orders were created. Fills empty pins only; `skipped` already have one.
+   * Nobody waits for it on screen, so a request that never answers would hold the pins behind it
+   * unseen. It is given up after a minute, also when it is the session that hangs; sending it again is safe.
+   */
+  savePins: (
+    pins: Array<{ id: string; pin: { lat: number; lng: number }; province?: string; postcode?: string }>,
+  ) => {
+    const limit = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tooLate = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error('No answer from the server'));
+        limit.abort();
+      }, SAVE_PINS_LIMIT_MS);
+    });
+    const save = request<{ updated: string[]; skipped: string[] }>('/api/consignments/pins-bulk', {
+      method: 'POST',
+      body: JSON.stringify({ pins }),
+      signal: limit.signal,
+    });
+    return Promise.race([save, tooLate]).finally(() => clearTimeout(timer));
+  },
+
+  /**
+   * Works at any status. Once the order has started the payload must carry
+   * `editReason` (3 to 500 characters), or the answer is 400 EDIT_REASON_REQUIRED.
+   */
   updateConsignment: (id: string, payload: unknown) =>
     put<ConsignmentDto>(`/api/consignments/${id}`, payload),
 
@@ -1331,14 +1526,11 @@ export const api = {
 
   getDriver: (id: string) => get<DriverDetailDto>(`/api/drivers/${id}`),
 
-  /** Adds the driver AND their app login (generated email + password), admin only. */
+  /** Adds the driver AND their app login, with the email and password typed for them. */
   createDriver: (body: CreateDriverPayload) => post<DriverAccountDto>('/api/users/drivers', body),
-  /** The driver's sign-in address and password, for admins on the Drivers page. */
-  driverCredentials: (id: string) =>
-    get<DriverCredentialsDto>(`/api/users/drivers/${id}/credentials`),
-  /** Generate a new app password (creating the login if somehow missing). */
-  resetDriverPassword: (id: string) =>
-    post<DriverCredentialsDto>(`/api/users/drivers/${id}/password`, {}),
+  /** Sets a driver's app password. The server refuses a login that belongs to staff. */
+  setDriverPassword: (id: string, body: SetDriverPasswordPayload) =>
+    post<DriverAccountDto>(`/api/users/drivers/${id}/password`, body),
 
   updateDriver: (id: string, body: UpdateDriverPayload) =>
     patch<DriverDetailDto>(`/api/drivers/${id}`, body),
@@ -1377,38 +1569,53 @@ export const api = {
   unassignBulk: (consignmentIds: string[]) =>
     post<BulkUnassignResultDto>('/api/consignments/unassign-bulk', { consignmentIds }),
 
-  createRoute: (payload: {
-    driverId: string;
-    consignmentIds: string[];
-    start: RoutePlaceInput;
-    end?: RoutePlaceInput;
-    clientKey?: string;
-  }) => post<RouteDto>('/api/routes', payload),
+  /** Dispatch only: any status, forward or back. Use useOverrideStatus, which splits a long list. */
+  overrideStatus: (input: OverrideStatusInput) =>
+    post<OverrideResultDto>('/api/consignments/override-status', input),
 
-  /** The driver's live plan, or null. 200 either way — "no plan" is an answer. */
-  routeForDriver: (driverId: string) =>
-    get<{ route: RouteDto | null }>(`/api/routes/driver/${driverId}`),
+  /**
+   * Assign and route in one step. 409 `ORDERS_CHANGED` names the orders in the way
+   * (`refusedOrders` reads it), 409 `ROUTE_CHANGED` a route a colleague edited, 503
+   * that Google could not plan it. Nothing is saved in any of those cases.
+   */
+  planRoute: (input: PlanRouteInput) => post<PlannedRouteDto>('/api/routes/plan', input),
 
-  /** `recalculate` asks the engine for a fresh road line; sent only when true. */
-  reorderRoute: (routeId: string, consignmentIds: string[], version: number, recalculate?: boolean) =>
-    patch<RouteDto>(`/api/routes/${encodeURIComponent(routeId)}/sequence`, {
+  routesForDriver: (driverId: string) =>
+    get<DriverRoutesDto>(`/api/routes/driver/${encodeURIComponent(driverId)}`),
+
+  /**
+   * Save a visiting order. `recalculate` asks the engine for a fresh road line and
+   * `meetDeadlines` saves the choice; both belong to an applied suggestion only.
+   */
+  reorderRoute: (
+    routeId: string,
+    consignmentIds: string[],
+    version: number,
+    opts: { recalculate?: true; meetDeadlines?: boolean } = {},
+  ) =>
+    patch<PlannedRouteDto>(`/api/routes/${encodeURIComponent(routeId)}/sequence`, {
       consignmentIds,
       version,
-      ...(recalculate ? { recalculate: true } : {}),
+      ...opts,
     }),
 
   /** Redraw the saved order on the road. Same shape as `reorderRoute`; a stale version is a 409. */
   recalculateRoute: (routeId: string, version: number) =>
-    post<RouteDto>(`/api/routes/${encodeURIComponent(routeId)}/recalculate`, { version }),
+    post<PlannedRouteDto>(`/api/routes/${encodeURIComponent(routeId)}/recalculate`, { version }),
 
-  optimiseRoute: (routeId: string) =>
-    post<RouteOptimiseDto>(`/api/routes/${routeId}/optimise`, {}),
+  optimiseRoute: (routeId: string, meetDeadlines: boolean) =>
+    post<RouteOptimiseDto>(`/api/routes/${encodeURIComponent(routeId)}/optimise`, { meetDeadlines }),
 
-  clearRoute: (driverId: string) => del<{ cleared: boolean }>(`/api/routes/driver/${driverId}`),
+  /** The reason travels in the body, so it stays out of the address and the logs. */
+  cancelRoute: (routeId: string, input: CancelRouteInput) =>
+    request<CancelRouteResultDto>(`/api/routes/${encodeURIComponent(routeId)}`, {
+      method: 'DELETE',
+      body: JSON.stringify(input),
+    }),
 
-  /** Send the plan to the driver. Same shape as `routeForDriver`. */
+  /** Send one route to its driver, or send it again after a change. */
   sendRoute: (routeId: string) =>
-    post<{ route: RouteDto | null }>(`/api/routes/${encodeURIComponent(routeId)}/send`, {}),
+    post<{ route: RouteDto }>(`/api/routes/${encodeURIComponent(routeId)}/send`, {}),
 
   /** Drop one stop from the plan. Same shape as `reorderRoute`; a stale version is a 409. */
   removeRouteStop: (routeId: string, consignmentId: string, version: number) =>
@@ -1417,12 +1624,15 @@ export const api = {
     ),
 
   /** Who am I — role and active flag come from our database, not the token. */
-  /** `timeZone` is the business's IANA zone (BUSINESS_TIME_ZONE on the server). */
-  me: () => get<{ user: MeDto; timeZone?: string }>('/api/auth/me'),
+  /**
+   * `timeZone` is the business's IANA zone (BUSINESS_TIME_ZONE on the server);
+   * `labelsUseExternalId` whether a label's barcode holds the External ID.
+   */
+  me: () => get<{ user: MeDto; timeZone?: string; labelsUseExternalId?: boolean }>('/api/auth/me'),
 
   /* ---------------------------------------------------------------- users */
   // Every one of these is admin-only server-side. An operator gets a 403 even
-  // if they reach the page.
+  // if they reach the page. (The two driver-login calls above are operator+.)
 
   listUsers: (params: { role?: string; q?: string; includeInactive?: string } = {}) => {
     const qs = new URLSearchParams();
@@ -1444,8 +1654,11 @@ export const api = {
    * Returns `{ proof: [] }` with a 200 when nothing has been captured — an
    * empty result is a normal state here, not a 404. The `url`s are minted
    * fresh on every call and expire in minutes, so they cannot be cached.
+   *
+   * `earlier` are the proofs kept in history, newest first.
    */
-  getPod: (id: string) => get<{ proof: PodLegDto[] }>(`/api/consignments/${id}/pod`),
+  getPod: (id: string) =>
+    get<{ proof: PodLegDto[]; earlier?: EarlierProofDto[] }>(`/api/consignments/${id}/pod`),
 
   /**
    * The order's release letter. Always 200 — `releaseLetterUrl` is null when
@@ -1495,9 +1708,9 @@ export const api = {
    */
   labelPdf: (id: string) => getBlob(`/api/consignments/${id}/label.pdf`),
   docketPdf: (id: string) => getBlob(`/api/consignments/${id}/docket.pdf`),
-  /** Every piece label of several orders, in the order given, as one PDF. */
-  routeLabelsPdf: (ids: string[]) =>
-    getBlob('/api/consignments/labels.pdf?' + new URLSearchParams({ ids: ids.join(',') })),
+  /** Every piece label of a route, in stop order, as one PDF. By route: hundreds of ids do not fit in an address. */
+  routeLabelsPdf: (routeId: string) =>
+    getBlob('/api/consignments/labels.pdf?' + new URLSearchParams({ routeId })),
   /**
    * The proof report. 409 until the order is delivered, which is why the console
    * only offers it on a delivered order.
@@ -1529,9 +1742,15 @@ export const api = {
   openDirectConversation: (userId: string) =>
     post<ChatConversationDto>('/api/chat/conversations/direct', { userId }),
 
-  // Operator alerts (Phase 1). getAlerts is read through normalizeAlerts, so an
-  // unexpected body (old server, test stub) reads as "no alerts".
+  /** The chat of one order, created on first open. Asking again is safe: that is how an open one refreshes. */
+  openOrderChat: (consignmentId: string) =>
+    post<ChatConversationDto>(`/api/consignments/${consignmentId}/chat`),
+
+  // Operator alerts. Both lists are read through normalizeAlerts / normalizeUpdates,
+  // so an unexpected body (old server, test stub) reads as "nothing".
   getAlerts: () => get<unknown>('/api/alerts'),
+  /** Today's completed pickups and deliveries, and order chats with unread driver messages. */
+  getAlertUpdates: () => get<unknown>('/api/alerts/updates'),
   claimAlert: (id: string) => post<{ data: AlertDto }>(`/api/alerts/${id}/claim`),
   snoozeAlert: (id: string, minutes: 15 | 30 | 60) =>
     post<{ data: AlertDto }>(`/api/alerts/${id}/snooze`, { minutes }),
@@ -2443,7 +2662,7 @@ export interface PutRouteRatePayload {
 
 /* --- drivers --------------------------------------------------------------
  * The Drivers tab owns the roster; /api/users owns logins. A driver row can have
- * at most one login, linked by passing `driverId` when the account is created.
+ * at most one login, created with the driver, or by Set password if it is missing.
  */
 export type DriverDocKind = 'photo' | 'id-card';
 
@@ -2463,24 +2682,25 @@ export interface DriverDocumentsDto {
   idCardUrl: string | null;
 }
 
-/** A new driver. Their app login is generated with them, so there is nothing more to send. */
+/** A new driver and the app login typed for them. */
 export interface CreateDriverPayload {
   name: string;
   code: string;
   mobile: string;
-}
-
-/** POST /api/users/drivers — the new driver and their generated login, shown once. */
-export interface DriverAccountDto {
-  driverId: string;
   email: string;
   password: string;
 }
 
-/** A driver's app login. `password` is null when none is on record (set before this existed). */
-export interface DriverCredentialsDto {
-  email: string | null;
-  password: string | null;
+/** `email` only when the driver has no login yet: it creates one. */
+export interface SetDriverPasswordPayload {
+  password: string;
+  email?: string;
+}
+
+/** The driver and their sign-in address. A password is never sent back. */
+export interface DriverAccountDto {
+  driverId: string;
+  email: string;
 }
 
 export interface UpdateDriverPayload {

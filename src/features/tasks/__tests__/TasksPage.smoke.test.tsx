@@ -107,5 +107,8 @@ describe('TasksPage (smoke)', () => {
     await waitFor(() => {
       expect(screen.getByText('DRZ-20260815-0001')).toBeInTheDocument();
     });
+    // It goes by the client's own number, which opens it; ours stands under it.
+    expect(screen.getByRole('button', { name: 'DRZ-PK-1' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'DRZ-20260815-0001' })).toBeNull();
   });
 });

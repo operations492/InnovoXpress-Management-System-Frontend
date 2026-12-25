@@ -1,111 +1,186 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '@/lib/api';
-import type { RouteDto, RouteOptimiseDto } from '@/lib/api';
+import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ApiError, api } from '@/lib/api';
+import type {
+  CancelRouteInput,
+  DriverRoutesDto,
+  PlanFindings,
+  PlanRouteInput,
+  PlannedRouteDto,
+  RouteDto,
+  RouteOptimiseDto,
+} from '@/lib/api';
+import { assignMany, unassignMany } from '@/store/bulkOrders';
+import { refreshOrders } from '@/store/refreshOrders';
 
 /**
- * A driver's planned run.
+ * A driver's planned routes: Route 1, Route 2, Route 3, one list per driver.
  *
  * Nested under `['routes']` rather than `['consignments']`: a plan is not a
- * consignment, and `TasksProvider.invalidateAll()` fires after every assign and
- * status change — refetching a route (which costs an OSRM redraw) on every
- * unrelated task edit would be waste.
+ * consignment, so a change to an order's details leaves it alone. Realtime
+ * refetches the prefix when an order's status changes, which is free, because
+ * reading a route never calls Google (the line is saved).
  *
  * Not polled. A plan changes when someone edits it, not on a timer.
  */
 export const routeKey = (driverId: string | null) => ['routes', 'driver', driverId] as const;
 
-export function usePlannedRoute(driverId: string | null, enabled = true) {
+/** What the last planning of a route found. Outside `['routes']`, so a refetch leaves it alone. */
+export const routeResultKey = (routeId: string) => ['route-result', routeId] as const;
+
+/** One array, so an empty list does not look like a new one on every render. */
+const NO_ROUTES: RouteDto[] = [];
+
+export function useDriverRoutes(driverId: string | null, enabled = true) {
   const query = useQuery({
     queryKey: routeKey(driverId),
-    queryFn: () => api.routeForDriver(driverId as string),
+    queryFn: () => api.routesForDriver(driverId as string),
     enabled: enabled && !!driverId,
     staleTime: 30_000,
   });
 
   return {
-    route: query.data?.route ?? null,
+    routes: query.data?.routes ?? NO_ROUTES,
+    /** What a new route will be called. Null until the list has arrived. */
+    nextRouteNo: query.data?.nextRouteNo ?? null,
     isLoading: enabled && !!driverId && query.isPending,
     error: (query.error as Error | null) ?? null,
   };
 }
 
+type StoredFindings = PlanFindings & { version: number };
+
+/**
+ * The late and unplaced stops of a route, or null when they are not known.
+ *
+ * Only an answer that asked Google names them and nothing is stored on the
+ * server, so they are kept here until the page is reloaded. They belong to one
+ * version: after a hand reorder nobody knows the arrival times.
+ */
+export function useRouteFindings(route: RouteDto | null): PlanFindings | null {
+  const { data } = useQuery<StoredFindings>({
+    queryKey: routeResultKey(route?.id ?? ''),
+    // Never fetched; `useRouteActions` writes it.
+    queryFn: skipToken,
+    gcTime: Infinity,
+  });
+  return route && data?.version === route.version ? data : null;
+}
+
 export function useRouteActions() {
   const qc = useQueryClient();
 
-  /** Refresh the plan and the map rows — a new route changes assignments too. */
-  const refresh = (driverId: string) => {
-    void qc.invalidateQueries({ queryKey: routeKey(driverId) });
+  /** Orders may have come off several drivers' routes, so every cached plan is read again. */
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ['routes'] });
     void qc.invalidateQueries({ queryKey: ['consignments'] });
     void qc.invalidateQueries({ queryKey: ['drivers'] });
   };
 
-  const create = useMutation({
-    mutationFn: (input: Parameters<typeof api.createRoute>[0]) => api.createRoute(input),
-    onSuccess: (route) => refresh(route.driver.id),
+  /**
+   * Somebody else changed the route or its orders: without this, every next click is
+   * refused too. Or no answer came, and the change may have been saved all the same.
+   */
+  const onError = (err: Error) => {
+    if (!(err instanceof ApiError) || err.status === 409) refresh();
+  };
+
+  /**
+   * Corrects a driver's cached list, if there is one: a single route is not a list,
+   * the driver may have others. A read that is already on its way may have started
+   * before the change and would put the old list back, so it is started again.
+   */
+  const writeRoutes = async (driverId: string, change: (routes: RouteDto[]) => RouteDto[]) => {
+    const key = routeKey(driverId);
+    const reading = qc.isFetching({ queryKey: key }) > 0;
+    await qc.cancelQueries({ queryKey: key });
+    qc.setQueryData<DriverRoutesDto>(key, (old) => old && { ...old, routes: change(old.routes) });
+    if (reading) void qc.invalidateQueries({ queryKey: key });
+  };
+
+  /**
+   * Written straight into the cache rather than invalidated: the answer IS the
+   * whole new route. It is there before `mutateAsync` resolves, so a caller can
+   * select it at once.
+   */
+  const putRoute = async (route: PlannedRouteDto) => {
+    if (route.late || route.unplaced) {
+      qc.setQueryData<StoredFindings>(routeResultKey(route.id), {
+        version: route.version,
+        late: route.late,
+        unplaced: route.unplaced,
+      });
+    }
+    await writeRoutes(route.driver.id, (routes) =>
+      routes.some((r) => r.id === route.id)
+        ? routes.map((r) => (r.id === route.id ? route : r))
+        : [...routes, route],
+    );
+  };
+
+  /** Assign and route in one step: a new route, or orders added to one. */
+  const plan = useMutation({
+    mutationFn: (input: PlanRouteInput) => api.planRoute(input),
+    onSuccess: putRoute,
+    // Also after a failure: when the answer was lost, the route may have been saved.
+    onSettled: () => refreshOrders(qc),
   });
 
   const assignBulk = useMutation({
-    mutationFn: ({ ids, driverId }: { ids: string[]; driverId: string }) =>
-      api.assignBulk(ids, driverId),
-    onSuccess: (_r, vars) => refresh(vars.driverId),
+    mutationFn: ({ ids, driverId }: { ids: string[]; driverId: string }) => assignMany(ids, driverId),
+    onSettled: refresh,
   });
 
-  /**
-   * The same set as `assignBulk` — consignments (map pins are nested under it),
-   * drivers, and the planned route. The orders may have come from several drivers,
-   * so every cached plan is refreshed rather than one driver's.
-   */
   const unassignBulk = useMutation({
-    mutationFn: (ids: string[]) => api.unassignBulk(ids),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['routes'] });
-      void qc.invalidateQueries({ queryKey: ['consignments'] });
-      void qc.invalidateQueries({ queryKey: ['drivers'] });
-    },
+    mutationFn: unassignMany,
+    onSettled: refresh,
   });
 
+  /** A hand reorder sends the order alone; applying a suggestion adds both options. */
   const reorder = useMutation({
     mutationFn: ({
       routeId,
       consignmentIds,
       version,
-      recalculate,
+      ...opts
     }: {
       routeId: string;
       consignmentIds: string[];
       version: number;
-      recalculate?: boolean;
-    }) => api.reorderRoute(routeId, consignmentIds, version, recalculate),
-    // Written straight into the cache rather than invalidated: the response IS the
-    // whole new route, so a refetch would redraw an identical line for nothing.
-    onSuccess: (route) => qc.setQueryData(routeKey(route.driver.id), { route }),
+      recalculate?: true;
+      meetDeadlines?: boolean;
+    }) => api.reorderRoute(routeId, consignmentIds, version, opts),
+    onSuccess: putRoute,
+    onError,
   });
 
-  /** Redraw the saved order on the road; the response is the whole route, as with a reorder. */
+  /** Redraw the saved order on the road, with the traffic of now. Never moves a stop. */
   const recalculate = useMutation({
     mutationFn: ({ routeId, version }: { routeId: string; version: number }) =>
       api.recalculateRoute(routeId, version),
-    onSuccess: (route) => qc.setQueryData(routeKey(route.driver.id), { route }),
+    onSuccess: putRoute,
+    onError,
   });
 
-  const optimise = useMutation<RouteOptimiseDto, Error, string>({
-    mutationFn: (routeId: string) => api.optimiseRoute(routeId),
+  /** A suggestion only. Check its `routeId` before showing it: it can take a minute to arrive. */
+  const optimise = useMutation<RouteOptimiseDto, Error, { routeId: string; meetDeadlines: boolean }>({
+    mutationFn: ({ routeId, meetDeadlines }) => api.optimiseRoute(routeId, meetDeadlines),
+    onError,
   });
 
-  const clear = useMutation({
-    mutationFn: (driverId: string) => api.clearRoute(driverId),
-    onSuccess: (_r, driverId) => {
-      qc.setQueryData(routeKey(driverId), { route: null as RouteDto | null });
-      refresh(driverId);
-    },
+  /** Closes one route; the driver's others keep their numbers. */
+  const cancel = useMutation({
+    mutationFn: ({ routeId, version, orders, reason }: CancelRouteInput & { routeId: string; driverId: string }) =>
+      api.cancelRoute(routeId, { version, orders, reason }),
+    onSuccess: (_res, { routeId, driverId }) =>
+      writeRoutes(driverId, (routes) => routes.filter((r) => r.id !== routeId)),
+    // It changes the orders too. After a failure as well, as with a plan.
+    onSettled: () => refreshOrders(qc),
   });
 
   const send = useMutation({
     mutationFn: (routeId: string) => api.sendRoute(routeId),
-    // Same shape as `routeForDriver`, so it goes straight into the cache like a reorder.
-    onSuccess: (res) => {
-      if (res.route) qc.setQueryData(routeKey(res.route.driver.id), { route: res.route });
-    },
+    onSuccess: ({ route }) => putRoute(route),
+    onError,
   });
 
   const removeStop = useMutation({
@@ -118,23 +193,23 @@ export function useRouteActions() {
       consignmentId: string;
       version: number;
     }) => api.removeRouteStop(routeId, consignmentId, version),
-    // The response is the whole new route (as with a reorder); the map rows are
-    // refreshed as on a clear, since a stop has left the plan.
-    onSuccess: (route) => {
-      qc.setQueryData(routeKey(route.driver.id), { route });
+    // The map rows name the route an order is on, and this one has just left it.
+    onSuccess: async (route) => {
+      await putRoute(route);
       void qc.invalidateQueries({ queryKey: ['consignments'] });
       void qc.invalidateQueries({ queryKey: ['drivers'] });
     },
+    onError,
   });
 
   return {
-    create,
+    plan,
     assignBulk,
     unassignBulk,
     reorder,
     recalculate,
     optimise,
-    clear,
+    cancel,
     send,
     removeStop,
   };

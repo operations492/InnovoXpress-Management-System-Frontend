@@ -97,6 +97,14 @@ describe('address picker', () => {
     expect(screen.getByText(/No map pin yet/)).toBeTruthy();
   });
 
+  it('asks for nothing when the address is optional', () => {
+    render(<AddressField label="End" optional value={EMPTY} onSave={() => {}} />);
+    expect(screen.queryByText(/required/i)).toBeNull();
+    expect(screen.queryByText('*')).toBeNull();
+    expect(screen.getByText('No map pin yet').className).not.toMatch(/danger/);
+    expect(screen.getByRole('button', { name: /Set address/i }).className).not.toMatch(/danger/);
+  });
+
   it('searches as you type — the bug was that it never fired', async () => {
     const user = userEvent.setup();
     render(<AddressField label="Pickup address" value={EMPTY} onSave={() => {}} />);
@@ -105,13 +113,10 @@ describe('address picker', () => {
     const box = await screen.findByPlaceholderText(/Search an address/i);
     await user.type(box, 'Explorer');
 
-    await waitFor(
-      () => {
-        const calls = (fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls;
-        expect(calls.some((c) => String(c[0]).includes('api.tomtom.com/search'))).toBe(true);
-      },
-      { timeout: 3000 },
-    );
+    await waitFor(() => {
+      const calls = (fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls;
+      expect(calls.some((c) => String(c[0]).includes('api.tomtom.com/search'))).toBe(true);
+    });
 
     expect(await screen.findByText('Explorer Drive')).toBeTruthy();
   });

@@ -1,6 +1,6 @@
 import { businessDate, zonedParts } from '@/domain/businessTime';
 import type { TaskStatus } from '@/domain/status';
-import type { MapDriverDto, MapPinDto } from '@/lib/api';
+import type { MapDriverDto, MapPinDto, RouteDto } from '@/lib/api';
 
 /*
  * The dispatch map's view state, as pure functions.
@@ -31,8 +31,9 @@ export type PlotEnd = 'delivery' | 'pickup';
  * the server's version and the rows are filtered by this one, so a mismatch
  * shows as a badge reading 12 above a list of 11.
  *
- * A task stays in "assigned" for as long as it has a driver, whatever its
- * status, until it is delivered.
+ * A task stays in "assigned" for as long as it is open with a driver attached,
+ * until it is delivered, failed or cancelled. Every status sits in exactly one
+ * tab: one left out would vanish from all three.
  */
 export const TASK_TAB_STATUSES: Record<TaskTab, readonly TaskStatus[]> = {
   unassigned: ['UNASSIGNED'],
@@ -44,7 +45,7 @@ export const TASK_TAB_STATUSES: Record<TaskTab, readonly TaskStatus[]> = {
     'EN_ROUTE_TO_DELIVERY',
     'AT_DELIVERY',
   ],
-  completed: ['DELIVERED'],
+  completed: ['DELIVERED', 'FAILED', 'CANCELLED'],
 };
 
 export const TASK_TABS: TaskTab[] = ['unassigned', 'assigned', 'completed'];
@@ -58,6 +59,8 @@ export interface MapViewState {
    * background refetch never silently wipes the operator's selection.
    */
   selectedDriverId: string | null;
+  /** Which of that driver's routes is open. A hint too; `activeRoute` resolves it. */
+  selectedRouteId: string | null;
   /** The "different colours per team member" switch. On its own it does nothing. */
   colourByDriver: boolean;
   /** Which end of each job the pins are plotted at. See `PlotEnd`. */
@@ -97,6 +100,7 @@ export const initialMapView: MapViewState = {
   tab: 'tasks',
   taskTab: 'unassigned',
   selectedDriverId: null,
+  selectedRouteId: null,
   colourByDriver: false,
   plotEnd: 'delivery',
   query: '',
@@ -117,6 +121,8 @@ export type MapViewAction =
   | { type: 'SELECT_TASK_TAB'; taskTab: TaskTab }
   | { type: 'SELECT_DRIVER'; driverId: string }
   | { type: 'CLEAR_DRIVER' }
+  | { type: 'SELECT_ROUTE'; routeId: string }
+  | { type: 'SHOW_ROUTE'; driverId: string; routeId: string }
   | { type: 'SET_COLOUR_BY_DRIVER'; value: boolean }
   | { type: 'SET_PLOT_END'; end: PlotEnd }
   | { type: 'SET_QUERY'; query: string }
@@ -142,6 +148,7 @@ export function mapViewReducer(state: MapViewState, action: MapViewAction): MapV
         // Leaving DRIVERS forgets the selection, so the map returns to every
         // task by status and no filter survives out of sight.
         selectedDriverId: action.tab === 'drivers' ? state.selectedDriverId : null,
+        selectedRouteId: action.tab === 'drivers' ? state.selectedRouteId : null,
         // A selection made under one tab means nothing under another — the pins
         // on screen have changed, so acting on it would act on invisible tasks.
         selectedTaskIds: [],
@@ -159,10 +166,30 @@ export function mapViewReducer(state: MapViewState, action: MapViewAction): MapV
       return {
         ...state,
         selectedDriverId: state.selectedDriverId === action.driverId ? null : action.driverId,
+        selectedRouteId: null,
       };
 
     case 'CLEAR_DRIVER':
-      return state.selectedDriverId === null ? state : { ...state, selectedDriverId: null };
+      return state.selectedDriverId === null && state.selectedRouteId === null
+        ? state
+        : { ...state, selectedDriverId: null, selectedRouteId: null };
+
+    case 'SELECT_ROUTE':
+      // The pins stay where they are, only the dimming changes, so the lasso
+      // selection still means what it did.
+      return state.selectedRouteId === action.routeId
+        ? state
+        : { ...state, selectedRouteId: action.routeId };
+
+    case 'SHOW_ROUTE':
+      // One step, because SELECT_DRIVER would close a driver who is already open.
+      return {
+        ...state,
+        tab: 'drivers',
+        selectedDriverId: action.driverId,
+        selectedRouteId: action.routeId,
+        selectedTaskIds: [],
+      };
 
     case 'SET_COLOUR_BY_DRIVER':
       // Recolours only. Never touches the selection, the tab or the open widget.
@@ -275,6 +302,40 @@ export function activeDriver(
   return drivers.find((d) => d.id === id) ?? null;
 }
 
+/**
+ * The route on screen: the one that was picked, else the first unfinished one,
+ * else the first. The picked id stays in state when it is missing from the list,
+ * for the same reason as the driver's.
+ */
+export function activeRoute(state: MapViewState, routes: RouteDto[]): RouteDto | null {
+  return (
+    routes.find((r) => r.id === state.selectedRouteId) ??
+    routes.find((r) => r.status === 'ACTIVE') ??
+    routes[0] ??
+    null
+  );
+}
+
+/**
+ * The orders to dim: on another of this driver's routes and not on the one shown.
+ *
+ * Read from the routes, not from `pin.route`, so it agrees with the tabs, which
+ * also hold the routes finished today. An open order of a finished route was put back
+ * to work since: it is on no route any more, so it is not dimmed.
+ */
+export function otherRouteStops(routes: RouteDto[], shown: RouteDto | null): ReadonlySet<string> {
+  const others = new Set<string>();
+  if (!shown) return others;
+  for (const r of routes) {
+    if (r.id === shown.id) continue;
+    for (const s of r.stops) {
+      if (r.status === 'ACTIVE' || s.status === 'DELIVERED') others.add(s.consignmentId);
+    }
+  }
+  for (const s of shown.stops) others.delete(s.consignmentId);
+  return others;
+}
+
 function matchesQuery(pin: MapPinDto, needle: string): boolean {
   const q = needle.trim().toLowerCase();
   if (q.length === 0) return true;
@@ -287,6 +348,7 @@ function matchesQuery(pin: MapPinDto, needle: string): boolean {
     // reads as a broken search rather than a redundant field.
     (pin.receiverProvince?.toLowerCase() === q) ||
     pin.orderNo.toLowerCase().includes(q) ||
+    (pin.clientReference?.toLowerCase().includes(q) ?? false) ||
     (pin.driver?.name.toLowerCase().includes(q) ?? false)
   );
 }

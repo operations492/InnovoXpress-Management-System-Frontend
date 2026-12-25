@@ -1,13 +1,33 @@
 import { createContext, useContext } from 'react';
-import type { AlertDto, AlertsMeta, AlertSeverity } from '@/domain/alerts';
+import type { AlertDto, AlertsMeta, AlertSeverity, OrderMessageDto, UpdateDto } from '@/domain/alerts';
+import type { ViewTaskTab } from '@/features/tasks/components/ViewTaskModal';
 
 /* The alerts context lives apart from AlertsProvider so the pop-up and centre
    components can read it without importing the provider (no import cycle). */
+
+/**
+ * Today's completed jobs and the unread order chats. Not under ['alerts']: every
+ * alert that opens or closes would otherwise read the day's proofs again.
+ */
+export const ALERT_UPDATES_KEY = ['alert-updates'] as const;
 
 export interface Pop {
   key: string;
   id: string;
   severity: AlertSeverity;
+}
+
+/** Something went right, or a driver wrote: nothing to claim or snooze. */
+export type InfoPop =
+  /** `held`: someone opened its list of orders, so it does not fade. */
+  | { key: string; type: 'update'; update: UpdateDto; held: boolean }
+  | { key: string; type: 'message'; message: OrderMessageDto };
+
+export type CentreTab = 'open' | 'mine' | 'resolved' | 'updates';
+
+/** How the hosted order view opens: on a given tab, else its usual first one. */
+export interface OpenOrderOptions {
+  tab?: ViewTaskTab;
 }
 
 export interface AlertsValue {
@@ -20,18 +40,30 @@ export interface AlertsValue {
   nowMs: number;
   meId: string;
   busyId: string | null;
-  /** Pop-ups currently shown, newest first, and how many more are waiting. */
+  /** Pop-ups currently shown, Critical first, newest first within each, and how many more are waiting. */
   pops: { alert: AlertDto; pop: Pop }[];
   morePops: number;
+  /** Info pop-ups, only in the places the alerts leave free. */
+  infoPops: InfoPop[];
+  /** Both work for either kind of pop-up. */
   hidePop: (key: string) => void;
+  /** Someone opened its list of orders: it no longer fades, and keeps its place. */
+  holdPop: (key: string) => void;
+  /** Today's completed pickups and deliveries, newest first. */
+  updates: UpdateDto[];
+  updatesFailed: boolean;
   centreOpen: boolean;
   setCentreOpen: (open: boolean) => void;
+  centreTab: CentreTab;
+  setCentreTab: (tab: CentreTab) => void;
   claim: (a: AlertDto) => Promise<boolean>;
   snooze: (a: AlertDto, minutes: 15 | 30 | 60) => Promise<boolean>;
   dismiss: (a: AlertDto, reason: string) => Promise<boolean>;
-  openOrder: (consignmentId: string) => void;
+  openOrder: (consignmentId: string, opts?: OpenOrderOptions) => void;
   openLiveLocation: (consignmentId: string) => void;
   openAssign: (consignmentId: string) => void;
+  /** For an order already under way: Change status, to give it another driver at the step it is on. */
+  openChangeDriver: (consignmentId: string) => Promise<void>;
   openChat: (a: AlertDto) => Promise<void>;
 }
 

@@ -6,19 +6,31 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/state/AuthProvider';
 import { useToast } from '@/components/Toast';
 import { ApiError, api } from '@/lib/api';
 import { subscribeToAlerts } from '@/lib/alertsRealtime';
+import { orderChatKey } from '@/lib/chatCache';
 import {
+  messageKey,
   normalizeAlerts,
+  normalizeUpdates,
   popKey,
+  updateKeys,
   wantsAttention,
   type AlertDto,
 } from '@/domain/alerts';
-import { AlertsContext, type AlertsValue, type Pop } from '@/store/alertsContext';
+import {
+  ALERT_UPDATES_KEY,
+  AlertsContext,
+  type AlertsValue,
+  type CentreTab,
+  type InfoPop,
+  type OpenOrderOptions,
+  type Pop,
+} from '@/store/alertsContext';
 import { canAssignDriver, statusLabel } from '@/domain/status';
 import type { TaskStatus } from '@/domain/status';
 import { useTasksStore } from '@/store/TasksProvider';
@@ -29,22 +41,27 @@ import { useTaskActions } from '@/features/tasks/hooks/useTaskActions';
 import { ViewTaskModal, type ViewTaskTab } from '@/features/tasks/components/ViewTaskModal';
 import { DriverLocationModal } from '@/features/tasks/components/DriverLocationModal';
 import { DriverAssignPopover } from '@/features/tasks/components/DriverAssignPopover';
+import { ChangeStatusModal } from '@/features/tasks/components/ChangeStatusModal';
 import { AlertToasts } from '@/components/alerts/AlertToasts';
+import { useWindowOpen } from '@/components/ui/open-windows';
 
 /**
- * Operator alerts (Phase 1).
+ * Operator alerts.
  *
  * Mounted innermost in AppProviders so it can use the task, driver and chat
  * stores, and so its Realtime subscription survives route changes. Operators
  * and admins only: for anyone else it renders its children and nothing else.
  *
- * It owns three things:
+ * It owns four things:
  *  - the alerts query (GET /api/alerts), refreshed by `ops:alerts` events and a
  *    slow poll underneath, because Realtime delivery is best-effort;
- *  - which alerts have popped up (once per alert and re-announcement, never as
- *    a burst on sign-in or reload);
+ *  - today's updates (GET /api/alerts/updates): completed pickups and deliveries,
+ *    and unread order chats. DispatchRealtimeProvider refreshes them when an order
+ *    changes;
+ *  - which alerts and updates have popped up (once each and per re-announcement,
+ *    never as a burst on sign-in or reload);
  *  - the existing windows an alert opens — the order view, the driver's live
- *    location and the assign picker — so they work from any page.
+ *    location, the assign picker and Change status — so they work from any page.
  */
 
 export const ALERTS_KEY = ['alerts'] as const;
@@ -52,11 +69,15 @@ export const ALERTS_KEY = ['alerts'] as const;
 /** How many pop-ups may be on screen at once; the rest wait in the Alert Centre. */
 export const MAX_POPS = 3;
 const WARNING_POP_MS = 8_000;
+const INFO_POP_MS = 6_000;
 const POLL_MS = 60_000;
 
-/** How the hosted order view opens: on a given tab, else its usual first one. */
-export interface OpenOrderOptions {
-  tab?: ViewTaskTab;
+const isCritical = (a: AlertDto) => a.severity === 'CRITICAL';
+
+/** The pop-ups that get one of the `room` places, lowest rank first. The order they are drawn in does not change. */
+function placed<T>(pops: T[], room: number, rank: (pop: T) => number): T[] {
+  const chosen = new Set([...pops].sort((a, b) => rank(a) - rank(b)).slice(0, room));
+  return pops.filter((p) => chosen.has(p));
 }
 
 export function AlertsProvider({ children }: { children: ReactNode }) {
@@ -121,12 +142,31 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const [pops, setPops] = useState<Pop[]>([]);
 
-  const hidePop = useCallback((key: string) => {
+  /** Info pop-ups by key, newest first. */
+  const [infoKeys, setInfoKeys] = useState<string[]>([]);
+  /** Pop-ups whose list of orders someone opened. */
+  const [held, setHeld] = useState<ReadonlySet<string>>(() => new Set());
+
+  const stopTimer = useCallback((key: string) => {
     const t = timers.current.get(key);
     if (t) clearTimeout(t);
     timers.current.delete(key);
-    setPops((prev) => prev.filter((p) => p.key !== key));
   }, []);
+  const hidePop = useCallback(
+    (key: string) => {
+      stopTimer(key);
+      setPops((prev) => prev.filter((p) => p.key !== key));
+      setInfoKeys((prev) => prev.filter((k) => k !== key));
+    },
+    [stopTimer],
+  );
+  const holdPop = useCallback(
+    (key: string) => {
+      stopTimer(key);
+      setHeld((prev) => new Set(prev).add(key));
+    },
+    [stopTimer],
+  );
 
   useEffect(() => {
     if (!query.isSuccess) return;
@@ -146,15 +186,23 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
       return added.length || kept.length !== prev.length ? [...added, ...kept] : prev;
     });
     if (fresh.some((a) => a.severity === 'CRITICAL')) playAlertTone();
-    for (const a of fresh) {
-      if (a.severity !== 'WARNING') continue; // Critical stays until someone acts
-      const key = popKey(a);
-      timers.current.set(
-        key,
-        setTimeout(() => hidePop(key), WARNING_POP_MS),
-      );
+  }, [query.isSuccess, payload]);
+
+  // A Warning leaves after 8 seconds on screen. While a window is open its card is hidden
+  // (AlertToasts), so then the clock stands still, and it starts when the window closes.
+  const windowOpen = useWindowOpen();
+  useEffect(() => {
+    for (const { key, severity } of pops) {
+      if (severity !== 'WARNING' || held.has(key)) continue; // Critical stays until someone acts
+      if (windowOpen) stopTimer(key);
+      else if (!timers.current.has(key)) {
+        timers.current.set(
+          key,
+          setTimeout(() => hidePop(key), WARNING_POP_MS),
+        );
+      }
     }
-  }, [query.isSuccess, payload, hidePop]);
+  }, [pops, held, windowOpen, stopTimer, hidePop]);
 
   useEffect(() => {
     const map = timers.current;
@@ -164,10 +212,78 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
     };
   }, []);
 
-  const visiblePops = useMemo(() => {
+  const waitingPops = useMemo(() => {
     const byKey = new Map(payload.open.filter(wantsAttention).map((a) => [popKey(a), a]));
-    return pops.filter((p) => byKey.has(p.key)).map((p) => ({ pop: p, alert: byKey.get(p.key)! }));
+    return (
+      pops
+        .filter((p) => byKey.has(p.key))
+        .map((p) => ({ pop: p, alert: byKey.get(p.key)! }))
+        // Critical first; the sort is stable, so newest first within each.
+        .sort((a, b) => Number(isCritical(b.alert)) - Number(isCritical(a.alert)))
+    );
   }, [pops, payload.open]);
+  const shownPops = useMemo(
+    // A newer alert takes the place of one nobody is reading: a list someone opened stays.
+    () => placed(waitingPops, MAX_POPS, (p) => (isCritical(p.alert) ? 0 : 2) + (held.has(p.pop.key) ? 0 : 1)),
+    [waitingPops, held],
+  );
+
+  // --- updates ----------------------------------------------------------------
+  const updatesQuery = useQuery({
+    queryKey: ALERT_UPDATES_KEY,
+    queryFn: () => api.getAlertUpdates(),
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchInterval: POLL_MS,
+    staleTime: 10_000,
+  });
+  const news = useMemo(() => normalizeUpdates(updatesQuery.data), [updatesQuery.data]);
+  /** The places the alerts leave free: an info pop-up never pushes an alert off the screen. Hidden ones take none. */
+  const infoRoom = MAX_POPS - (windowOpen ? 0 : shownPops.length);
+  const seenInfo = useRef<Set<string> | null>(null);
+
+  useEffect(() => {
+    if (!updatesQuery.isSuccess) return;
+    const seen = seenInfo.current;
+    seenInfo.current = new Set([
+      ...(seen ?? []),
+      ...news.completed.flatMap(updateKeys),
+      ...news.messages.map(messageKey),
+    ]);
+    // What happened before sign-in or reload is in the Updates tab, not on screen.
+    if (seen === null) return;
+
+    const messages = news.messages
+      .filter((m) => !seen.has(messageKey(m)) && !isChatOpen(qc, m.consignmentId))
+      .map(messageKey);
+    // Only a group with none of its proofs seen before is an event of its own: one that
+    // grew, shrank or joined another after a late proof or a correction is old news.
+    const completed = news.completed
+      .map(updateKeys)
+      .filter((keys) => !keys.some((k) => seen.has(k)))
+      .map(([first]) => first);
+    // After a laptop wakes there may be dozens: the newest get the room there is.
+    const fresh = [...messages, ...completed].slice(0, infoRoom);
+    if (fresh.length === 0) return;
+    setInfoKeys((prev) => [...fresh, ...prev]);
+    for (const key of fresh) {
+      timers.current.set(
+        key,
+        setTimeout(() => hidePop(key), INFO_POP_MS),
+      );
+    }
+  }, [updatesQuery.isSuccess, news, infoRoom, hidePop, qc]);
+
+  const infoPops = useMemo(() => {
+    const live = infoKeys.flatMap((key): InfoPop[] => {
+      const update = news.completed.find((u) => updateKeys(u).includes(key));
+      if (update) return [{ key, type: 'update', update, held: held.has(key) }];
+      // Read by a colleague, or followed by a newer one: this message is over.
+      const message = news.messages.find((m) => messageKey(m) === key);
+      return message ? [{ key, type: 'message', message }] : [];
+    });
+    return placed(live, infoRoom, (p) => (held.has(p.key) ? 0 : 1));
+  }, [infoKeys, news, infoRoom, held]);
 
   // --- actions --------------------------------------------------------------
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -189,6 +305,7 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
   );
 
   const [centreOpen, setCentreOpen] = useState(false);
+  const [centreTab, setCentreTab] = useState<CentreTab>('open');
   const [viewId, setViewId] = useState<string | null>(null);
   const [viewTab, setViewTab] = useState<ViewTaskTab | undefined>(undefined);
   const closeView = useCallback(() => {
@@ -197,20 +314,24 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
   }, []);
   const [trackId, setTrackId] = useState<string | null>(null);
   const [assignId, setAssignId] = useState<string | null>(null);
+  const [changeId, setChangeId] = useState<string | null>(null);
 
-  // An assign made from an alert re-checks at once, so the alert closes now
+  // A driver change made from an alert re-checks at once, so the alert closes now
   // rather than on the next 30 s sweep.
+  const recheck = useCallback(() => {
+    void api
+      .checkAlerts()
+      .catch(() => undefined)
+      .finally(() => void qc.invalidateQueries({ queryKey: ALERTS_KEY }));
+  }, [qc]);
   const checkAfterAssign = useRef<'idle' | 'waiting' | 'running'>('idle');
   useEffect(() => {
     if (checkAfterAssign.current === 'waiting' && tasksStore.assigning) checkAfterAssign.current = 'running';
     if (checkAfterAssign.current === 'running' && !tasksStore.assigning) {
       checkAfterAssign.current = 'idle';
-      void api
-        .checkAlerts()
-        .catch(() => undefined)
-        .finally(() => void qc.invalidateQueries({ queryKey: ALERTS_KEY }));
+      recheck();
     }
-  }, [tasksStore.assigning, qc]);
+  }, [tasksStore.assigning, recheck]);
 
   const doAssign = useCallback(
     (driverId: string) => {
@@ -223,6 +344,26 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
       setAssignId(null);
     },
     [assignId, taskActions],
+  );
+
+  const openChangeDriver = useCallback(
+    async (id: string) => {
+      setCentreOpen(false);
+      try {
+        // Read now, never from the cache: the window starts on the status the order
+        // has, and starting on an old one would send the order back a step.
+        await qc.fetchQuery({
+          queryKey: ['consignment', id],
+          queryFn: () => api.getConsignment(id),
+          staleTime: 0,
+          retry: false,
+        });
+        setChangeId(id);
+      } catch (err) {
+        flash(err instanceof ApiError ? err.message : 'The order could not be loaded. Try again.');
+      }
+    },
+    [flash, qc],
   );
 
   const openChat = useCallback(
@@ -251,11 +392,17 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
       nowMs,
       meId,
       busyId,
-      pops: visiblePops.slice(0, MAX_POPS),
-      morePops: Math.max(0, visiblePops.length - MAX_POPS),
+      pops: shownPops,
+      morePops: waitingPops.length - shownPops.length,
+      infoPops,
       hidePop,
+      holdPop,
+      updates: news.completed,
+      updatesFailed: updatesQuery.isError && !updatesQuery.data,
       centreOpen,
       setCentreOpen,
+      centreTab,
+      setCentreTab,
       claim: (a) => run(a.id, () => api.claimAlert(a.id)),
       snooze: (a, minutes) => run(a.id, () => api.snoozeAlert(a.id, minutes)),
       dismiss: (a, reason) => run(a.id, () => api.dismissAlert(a.id, reason)),
@@ -274,9 +421,30 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
         setCentreOpen(false);
         setAssignId(id);
       },
+      openChangeDriver,
       openChat,
     }),
-    [payload, query.isSuccess, query.isError, nowMs, meId, busyId, visiblePops, hidePop, centreOpen, run, openChat],
+    [
+      payload,
+      query.isSuccess,
+      query.isError,
+      nowMs,
+      meId,
+      busyId,
+      shownPops,
+      waitingPops,
+      infoPops,
+      hidePop,
+      holdPop,
+      news,
+      updatesQuery.isError,
+      updatesQuery.data,
+      centreOpen,
+      centreTab,
+      run,
+      openChangeDriver,
+      openChat,
+    ],
   );
 
   return (
@@ -303,12 +471,24 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
         />
       )}
       {trackId && <HostedTrack id={trackId} onClose={() => setTrackId(null)} />}
+      {/* Keyed: another order can be picked in the Alert Centre while one of these is open,
+          and what was chosen for the first must not stay for the second. */}
       {assignId && (
         <HostedAssign
+          key={assignId}
           id={assignId}
           onClose={() => setAssignId(null)}
           onAssign={doAssign}
           pending={tasksStore.assigning}
+        />
+      )}
+      {changeId && (
+        <HostedChangeDriver
+          key={changeId}
+          id={changeId}
+          // Its own only: a slow answer for the first order must not close the window of the second.
+          onClose={() => setChangeId((now) => (now === changeId ? null : now))}
+          onDone={recheck}
         />
       )}
     </AlertsContext.Provider>
@@ -351,7 +531,7 @@ function HostedAssign(props: {
   const task = useTask(props.id);
   const locked =
     task && !canAssignDriver(task.status as TaskStatus)
-      ? `This order is ${statusLabel(task.status)} — its driver can't be changed now.`
+      ? `This order is ${statusLabel(task.status)}, and a driver can be assigned or swapped here only while it is Unassigned or Assigned. Use Change status to give it another driver.`
       : null;
   return (
     <DriverAssignPopover
@@ -365,6 +545,27 @@ function HostedAssign(props: {
       lockedReason={locked}
     />
   );
+}
+
+/** A started order gets another driver through Change status, keeping the step it is on. */
+function HostedChangeDriver(props: { id: string; onClose: () => void; onDone: () => void }) {
+  const task = useTask(props.id);
+  const tasks = useMemo(() => (task ? [task] : []), [task]);
+  return (
+    <ChangeStatusModal
+      open
+      tasks={tasks}
+      initial={task ? { status: task.status as TaskStatus } : undefined}
+      onClose={props.onClose}
+      onDone={props.onDone}
+    />
+  );
+}
+
+/** Is this order's chat open here already? By the key its Chat tab reads the thread under. */
+function isChatOpen(qc: QueryClient, consignmentId: string): boolean {
+  const thread = qc.getQueryCache().find({ queryKey: orderChatKey(consignmentId) });
+  return (thread?.getObserversCount() ?? 0) > 0;
 }
 
 /** A short two-note chime for a Critical pop-up. One tab plays it, not every open tab. */

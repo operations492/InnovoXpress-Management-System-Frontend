@@ -1,78 +1,96 @@
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ToastProvider } from '@/components/Toast';
+import { api } from '@/lib/api';
+import type { OverrideResultDto } from '@/lib/api';
 import { makeTask } from '@/test/factory';
 import { ChangeStatusModal } from '../components/ChangeStatusModal';
 
 /**
- * The status window's "Unassigned — remove X" choice. Detaching a driver is an
- * ASSIGNMENT edge, so it exists only when the page passes `unassign`, and Save
- * routes it to `onUnassign` — never to `onSave`, which only moves an order forward.
+ * Taking the driver off from the status window. Plan, Problem 1: "Change status
+ * offers all 10 statuses at any time" and asks for a reason, so Unassigned is one
+ * of them, not a separate "remove X" choice offered only while Assigned.
  */
 
-const assigned = makeTask({ id: 't1', status: 'ASSIGNED', driver: 'Bilal', driverAssigned: true });
+const assigned = makeTask({
+  id: 't1',
+  orderNo: 'DRZ-1',
+  status: 'ASSIGNED',
+  driver: 'Bilal',
+  driverId: 'd1',
+  driverAssigned: true,
+});
 
-describe('ChangeStatusModal — unassign', () => {
-  it('offers no unassign choice when the prop is not passed', () => {
-    render(<ChangeStatusModal open task={assigned} onClose={vi.fn()} onSave={vi.fn()} />);
+const answer = (extra: Partial<OverrideResultDto> = {}): OverrideResultDto => ({
+  status: 'UNASSIGNED',
+  updated: ['t1'],
+  skipped: [],
+  failed: [],
+  counts: { requested: 1, updated: 1, skipped: 0, failed: 0 },
+  ...extra,
+});
 
-    expect(screen.queryByRole('button', { name: /remove bilal/i })).not.toBeInTheDocument();
+function open(onClose = vi.fn()) {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <ToastProvider>
+        <ChangeStatusModal open tasks={[assigned]} onClose={onClose} />
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+  return onClose;
+}
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  vi.spyOn(api, 'listDrivers').mockResolvedValue({ data: [] });
+});
+
+describe('ChangeStatusModal: unassign', () => {
+  it('says who will be taken off, and only once Unassigned is chosen', async () => {
+    open();
+    expect(screen.queryByText(/taken off/)).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('radio', { name: 'Unassigned' }));
+
+    expect(screen.getByText('Bilal will be taken off this order.')).toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });
 
-  it('shows "Unassigned — remove Bilal" when the prop is passed', () => {
-    render(
-      <ChangeStatusModal
-        open
-        task={assigned}
-        onClose={vi.fn()}
-        onSave={vi.fn()}
-        unassign={{ driverName: 'Bilal', onUnassign: vi.fn() }}
-      />,
-    );
+  it('sends Unassigned with the reason and no driver, then closes', async () => {
+    const send = vi.spyOn(api, 'overrideStatus').mockResolvedValue(answer());
+    const onClose = open();
 
-    const row = screen.getByRole('button', { name: /remove bilal from this order/i });
-    expect(within(row).getByText('Unassigned')).toBeInTheDocument();
-  });
+    await userEvent.click(screen.getByRole('radio', { name: 'Unassigned' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Reason' }), 'Wrong driver');
+    await userEvent.click(screen.getByRole('button', { name: 'Change to Unassigned' }));
 
-  it('routes Save to onUnassign, not onSave, and closes on success', async () => {
-    const onSave = vi.fn();
-    const onClose = vi.fn();
-    const onUnassign = vi.fn().mockResolvedValue(undefined);
-    render(
-      <ChangeStatusModal
-        open
-        task={assigned}
-        onClose={onClose}
-        onSave={onSave}
-        unassign={{ driverName: 'Bilal', onUnassign }}
-      />,
-    );
-
-    await userEvent.click(screen.getByRole('button', { name: /remove bilal/i }));
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
-
-    await waitFor(() => expect(onUnassign).toHaveBeenCalledTimes(1));
-    expect(onSave).not.toHaveBeenCalled();
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      consignmentIds: ['t1'],
+      status: 'UNASSIGNED',
+      reason: 'Wrong driver',
+    });
   });
 
-  it('keeps the window open and shows the refusal when unassigning fails', async () => {
-    const onClose = vi.fn();
-    const onUnassign = vi.fn().mockRejectedValue(new Error('Driver has already started this job'));
-    render(
-      <ChangeStatusModal
-        open
-        task={assigned}
-        onClose={onClose}
-        onSave={vi.fn()}
-        unassign={{ driverName: 'Bilal', onUnassign }}
-      />,
+  it('keeps the window open and shows the refusal when the server says no', async () => {
+    const message = 'Could not change this order';
+    vi.spyOn(api, 'overrideStatus').mockResolvedValue(
+      answer({
+        updated: [],
+        failed: [{ id: 't1', orderNo: 'DRZ-1', code: 'INTERNAL', message }],
+        counts: { requested: 1, updated: 0, skipped: 0, failed: 1 },
+      }),
     );
+    const onClose = open();
 
-    await userEvent.click(screen.getByRole('button', { name: /remove bilal/i }));
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await userEvent.click(screen.getByRole('radio', { name: 'Unassigned' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Reason' }), 'Wrong driver');
+    await userEvent.click(screen.getByRole('button', { name: 'Change to Unassigned' }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Driver has already started this job');
+    expect(await screen.findByRole('alert')).toHaveTextContent(`This order was not changed: ${message}`);
     expect(onClose).not.toHaveBeenCalled();
   });
 });

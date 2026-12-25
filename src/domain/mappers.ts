@@ -11,7 +11,7 @@
  * 2. `items` and `history` must be arrays, never undefined — several modals
  *    call `.length` / `.map` on them without a guard.
  */
-import type { ConsignmentDto, ItemDto, OpsLogRowSummaryDto, TimelineDto } from '@/lib/api';
+import type { ConsignmentDto, ItemDto, OpsLogRowSummaryDto, RouteRefDto, TimelineDto } from '@/lib/api';
 import type { HistoryEvent, Task, TaskItem, TaskOpsLog, TaskPriority, TaskType } from './types';
 import type { TaskStatus } from './status';
 import type { TaskFormValues } from './schemas';
@@ -123,7 +123,7 @@ function isServerId(id: string): boolean {
 
 /* ------------------------------------------------------------------ timeline */
 
-const ICON_BY_STATUS: Record<string, HistoryEvent['icon']> = {
+const ICON_BY_STATUS: Record<TaskStatus, HistoryEvent['icon']> = {
   UNASSIGNED: 'pin',
   ASSIGNED: 'user',
   EN_ROUTE_TO_PICKUP: 'truck',
@@ -132,16 +132,26 @@ const ICON_BY_STATUS: Record<string, HistoryEvent['icon']> = {
   EN_ROUTE_TO_DELIVERY: 'truck',
   AT_DELIVERY: 'pin',
   DELIVERED: 'check',
+  FAILED: 'x',
+  CANCELLED: 'x',
 };
 
 function eventToUi(e: TimelineDto): HistoryEvent {
-  return {
-    icon: ICON_BY_STATUS[e.toStatus] ?? 'refresh',
-    text: e.note ?? `${e.fromStatusLabel ?? 'Created'} → ${e.toStatusLabel}`,
+  const move = `${e.fromStatusLabel ?? 'Created'} → ${e.toStatusLabel}`;
+  const base = {
+    icon: ICON_BY_STATUS[e.toStatus as TaskStatus] ?? 'refresh',
     time: shortStamp(e.recordedAt),
-    who: e.driver?.name ?? e.actorEmail ?? 'System',
     at: e.recordedAt,
   };
+
+  if (e.isOverride) {
+    // Set by dispatch. The note is only the reason, so the line has to say what
+    // changed; and the driver on the event is whose job it is, not who moved it.
+    const what = e.fromStatus === e.toStatus ? `Driver changed to ${e.driver?.name ?? 'none'}` : move;
+    return { ...base, text: e.note ? `${what}: ${e.note}` : what, who: e.actorEmail ?? 'System' };
+  }
+
+  return { ...base, text: e.note ?? move, who: e.driver?.name ?? e.actorEmail ?? 'System' };
 }
 
 /* --------------------------------------------------------------------- rows */
@@ -183,6 +193,16 @@ export interface SummaryRow {
   totalCubic: number;
   /** Ops Log digest (internal notes). Optional so an older backend still maps. */
   opsLog?: OpsLogRowSummaryDto | null;
+  /** Stops with a current proof. Optional so an older backend still maps. */
+  proofLegs?: Array<'PICKUP' | 'DELIVERY'>;
+  /** When the goods were collected, or null. Optional for the same reason. */
+  pickedUpAt?: string | null;
+  /** The invoice this order is on, or null. Optional for the same reason. */
+  invoiceNumber?: string | null;
+  /** The unfinished route this order is on, or null. Optional for the same reason. */
+  route?: RouteRefDto | null;
+  /** Unread driver messages in the order's chat. Absent while order chat is switched off. */
+  chatUnread?: number;
 }
 
 /** The row's Ops Log digest, or undefined when the server sent none. */
@@ -309,6 +329,11 @@ export function summaryToTask(row: SummaryRow): Task {
     history: [],
     qty: row.totalQty,
     opsLog: opsLogToTask(row.opsLog),
+    proofLegs: row.proofLegs,
+    pickedUpAt: row.pickedUpAt,
+    invoiceNumber: row.invoiceNumber,
+    route: row.route,
+    chatUnread: row.chatUnread,
   };
 }
 
@@ -359,6 +384,11 @@ export function detailToTask(dto: ConsignmentDto): Task {
     items: dto.items.map(itemToUi),
     history: dto.timeline.map(eventToUi),
     qty: dto.items.reduce((sum, it) => sum + it.qty, 0),
+    // The detail carries the current proofs themselves, not a separate list.
+    proofLegs: dto.proofs?.map((p) => p.leg as 'PICKUP' | 'DELIVERY'),
+    pickedUpAt: dto.pickedUpAt,
+    invoiceNumber: dto.invoiceNumber,
+    chatUnread: dto.chatUnread,
   };
 }
 

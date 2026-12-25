@@ -8,6 +8,7 @@ import {
   totals,
   visibleRows,
 } from '@/domain/derive';
+import { mainNumber } from '@/domain/format';
 import { makeTask } from '@/test/factory';
 import type { TaskItem } from '@/domain/types';
 
@@ -38,6 +39,29 @@ describe('visibleRows', () => {
     expect(
       visibleRows(tasks, { ...EMPTY_FILTERS, fStatus: ['DELIVERED'], tableQ: 'alice' }).map((t) => t.id),
     ).toEqual([]);
+  });
+
+  it('finds an order by our number and by its External ID', () => {
+    const tasks = [
+      makeTask({ id: 'a', orderNo: 'DRZ-20261224-0001', externalId: 'PO-1001' }),
+      makeTask({ id: 'b', orderNo: 'DRZ-20261224-0002', externalId: 'DRZ-20261224-0002' }),
+    ];
+    const found = (tableQ: string) => visibleRows(tasks, { ...EMPTY_FILTERS, tableQ }).map((t) => t.id);
+
+    expect(found('po-1001')).toEqual(['a']);
+    expect(found('drz-20261224-0001')).toEqual(['a']);
+    expect(found('0002')).toEqual(['b']);
+  });
+
+  it('sorts Consignment No by the number on screen, with 999 before 1001', () => {
+    const row = (n: number, externalId = '') => makeTask({ orderNo: `DRZ-20261224-000${n}`, externalId });
+    const tasks = [row(9), row(1, '1001'), row(8), row(2, 'ABC-10'), row(3, '999'), row(4, 'ABC-2'), row(5, '10')];
+    const sorted = (sortDir: 'asc' | 'desc') =>
+      visibleRows(tasks, { ...EMPTY_FILTERS, sortKey: 'orderNo', sortDir }).map(mainNumber);
+
+    const up = ['10', '999', '1001', 'ABC-2', 'ABC-10', 'DRZ-20261224-0008', 'DRZ-20261224-0009'];
+    expect(sorted('asc')).toEqual(up);
+    expect(sorted('desc')).toEqual([...up].reverse());
   });
 });
 

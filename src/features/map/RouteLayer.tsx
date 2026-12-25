@@ -7,9 +7,8 @@ import { routeStopState, seqIcon } from './pins/pinIcon';
 /**
  * A planned route drawn over the map: the line, the depot, and numbered stops.
  *
- * Rendered only while a driver is selected in the DRIVERS tab, which is what makes
- * "saving a route does not show it" true — the plan is read deliberately, not
- * thrown at the operator the moment it is created.
+ * Rendered only while a driver is selected in the DRIVERS tab, one route at a time.
+ * A route that was just planned opens there by itself, because that is where Send is.
  *
  * The line is drawn as a casing plus a stroke because a single thin line disappears
  * over a busy city map, and it sits under the markers so the numbers stay readable.
@@ -22,7 +21,9 @@ import { routeStopState, seqIcon } from './pins/pinIcon';
 // Module-level so a poll does not hand react-leaflet a fresh object each render,
 // which would call setStyle() on the line every tick.
 const CASING: PathOptions = { color: '#ffffff', weight: 8, opacity: 0.9 };
-const STROKE: PathOptions = { color: '#4B3FCF', weight: 4, opacity: 0.95 };
+// `dashArray` is named: Leaflet keeps an option that a new style leaves out, so a line
+// that was dashed once would stay dashed.
+const STROKE: PathOptions = { color: '#4B3FCF', weight: 4, opacity: 0.95, dashArray: undefined };
 const CASING_ROUGH: PathOptions = { color: '#ffffff', weight: 7, opacity: 0.6 };
 const STROKE_ROUGH: PathOptions = { color: '#4B3FCF', weight: 3, opacity: 0.55, dashArray: '6 8' };
 

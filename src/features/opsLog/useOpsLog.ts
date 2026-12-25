@@ -10,6 +10,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, type CreateOpsNoteInput } from '@/lib/api';
+import { refreshOrders } from '@/store/refreshOrders';
 
 export const opsLogKey = (id: string) => ['consignment-notes', id] as const;
 
@@ -40,9 +41,17 @@ export function useOpsLogActions(id: string) {
     return qc.invalidateQueries({ queryKey: opsLogKey(id) });
   };
 
+  // Recording a cancellation sets the order to Cancelled, and taking it back
+  // reopens the order, so its driver, its route and its proofs change with it.
+  const settleMove = () => {
+    refreshOrders(qc);
+    // Waits for the refetch just started instead of starting a second one.
+    return qc.invalidateQueries({ queryKey: opsLogKey(id) }, { cancelRefetch: false });
+  };
+
   const add = useMutation({
     mutationFn: (input: CreateOpsNoteInput) => api.addOpsNote(id, input),
-    onSettled: settle,
+    onSettled: (_note, _error, input) => (input.kind === 'CANCELLATION' ? settleMove() : settle()),
   });
 
   const resolve = useMutation({
@@ -53,12 +62,12 @@ export function useOpsLogActions(id: string) {
   /** "Reinstate" in the UI: withdraws a standing cancellation. */
   const withdraw = useMutation({
     mutationFn: ({ noteId, text }: CloseOutVars) => api.withdrawOpsNote(id, noteId, text),
-    onSettled: settle,
+    onSettled: settleMove,
   });
 
   const retract = useMutation({
     mutationFn: ({ noteId, text }: CloseOutVars) => api.retractOpsNote(id, noteId, text),
-    onSettled: settle,
+    onSettled: settleMove,
   });
 
   return { add, resolve, withdraw, retract };

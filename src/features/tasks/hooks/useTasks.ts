@@ -1,23 +1,101 @@
-import { useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { useTasksStore } from '@/store/TasksProvider';
+import { useMemo, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { QueryClient } from '@tanstack/react-query';
+import { CONSIGNMENTS_KEY } from '@/store/TasksProvider';
 import { api } from '@/lib/api';
-import { detailToTask } from '@/domain/mappers';
+import type { ConsignmentDto } from '@/lib/api';
+import { detailToTask, summaryToTask } from '@/domain/mappers';
+import type { SummaryRow } from '@/domain/mappers';
 import { totals, visibleRows } from '@/domain/derive';
 import type { TaskFilters } from '@/domain/derive';
+import type { Task } from '@/domain/types';
+
+/** Orders per request, and per Load more. The server's ceiling for one page. */
+const LIST_PAGE = 500;
+
+interface TaskList {
+  tasks: Task[];
+  /** Every order the server holds, loaded or not. */
+  total: number;
+  /** How many pages of LIST_PAGE this answer covers. */
+  pages: number;
+}
+
+/**
+ * The newest `pages` × 500 orders, read one page after the other. In that order an
+ * order logged in between can only repeat a row (dropped here by id), never hide one.
+ */
+async function fetchTaskList(pages: number, signal: AbortSignal): Promise<TaskList> {
+  const byId = new Map<string, Task>();
+  let total = 0;
+  for (let page = 1; page <= pages && !signal.aborted; page++) {
+    const res = await api.listConsignments({ page, pageSize: LIST_PAGE, sort: 'createdAt', order: 'desc' });
+    for (const row of res.data as SummaryRow[]) byId.set(row.id, summaryToTask(row));
+    total = res.meta.total;
+  }
+  return { tasks: [...byId.values()], total, pages };
+}
+
+const NO_TASKS: Task[] = [];
+
+/**
+ * The orders table's data. Read only while the page is open: elsewhere a change
+ * just marks it stale, which costs nothing.
+ *
+ * One query for everything loaded, not one per page: a change during Load more
+ * would otherwise cancel it, and the other way round.
+ */
+function useTaskList() {
+  const qc = useQueryClient();
+  const loadedPages = () => qc.getQueryData<TaskList>(CONSIGNMENTS_KEY)?.pages ?? 1;
+  // From the cache, so going to the map and back keeps what was loaded.
+  const [asked, setAsked] = useState(loadedPages);
+  // Read when a fetch starts, whoever starts it: the poll, a change, Load more.
+  const pages = useRef(asked);
+
+  const list = useQuery({
+    queryKey: CONSIGNMENTS_KEY,
+    queryFn: ({ signal }) => fetchTaskList(pages.current, signal),
+    // Live updates arrive through DispatchRealtimeProvider (Supabase Realtime).
+    // Broadcast is best-effort, so this slow poll is the safety net, not the
+    // mechanism; it pauses while the tab is hidden.
+    refetchInterval: 90_000,
+    refetchIntervalInBackground: false,
+    // Coming back shows the last list at once, then refreshes it.
+    gcTime: Infinity,
+  });
+
+  const loadMore = () => {
+    pages.current = loadedPages() + 1;
+    setAsked(pages.current);
+    void qc.invalidateQueries({ queryKey: CONSIGNMENTS_KEY, exact: true });
+  };
+
+  const loaded = list.data?.pages ?? 1;
+  const total = list.data?.total ?? 0;
+  return {
+    tasks: list.data?.tasks ?? NO_TASKS,
+    total,
+    loading: list.isLoading,
+    error: list.error,
+    hasMore: loaded * LIST_PAGE < total,
+    loadingMore: asked > loaded && list.isFetching,
+    loadMoreFailed: asked > loaded && list.isError && !list.isFetching,
+    loadMore,
+  };
+}
 
 /**
  * Derived rows (filtered + sorted) and their totals for the current filters.
  *
- * Filtering stays client-side over the fetched page: at this volume it is
+ * Filtering stays client-side over the loaded orders: at this volume it is
  * instant, and it means the existing filter/sort code needs no changes.
- * `loading` and `error` are additive — consumers that ignore them still compile.
  */
 export function useTasks(filters: TaskFilters) {
-  const { tasks, loading, error } = useTasksStore();
+  const { tasks, ...list } = useTaskList();
   const rows = useMemo(() => visibleRows(tasks, filters), [tasks, filters]);
   const sums = useMemo(() => totals(rows), [rows]);
-  return { allTasks: tasks, rows, totals: sums, loading, error };
+  return { allTasks: tasks, rows, totals: sums, ...list };
 }
 
 /**
@@ -40,4 +118,21 @@ export function useTask(id: string | null) {
   });
 
   return useMemo(() => (id && data ? detailToTask(data) : null), [id, data]);
+}
+
+/** Only a count goes to 0: an order without one has its chat switched off, and 0 would switch it on. */
+const withChatRead = <T extends { chatUnread?: number }>(order: T): T =>
+  order.chatUnread ? { ...order, chatUnread: 0 } : order;
+
+/** Takes the unread chat count off an order, in the list and in its window, before the server has answered. */
+export function clearChatUnread(qc: QueryClient, id: string): void {
+  const stale = qc.getQueryState(CONSIGNMENTS_KEY)?.isInvalidated;
+  qc.setQueryData<TaskList>(
+    CONSIGNMENTS_KEY,
+    (old) => old && { ...old, tasks: old.tasks.map((t) => (t.id === id ? withChatRead(t) : t)) },
+  );
+  // Writing to the cache also marks it fresh. A list that a change made stale while the
+  // page was closed (this order's window can be open on the map) has to stay stale.
+  if (stale) void qc.invalidateQueries({ queryKey: CONSIGNMENTS_KEY, exact: true, refetchType: 'none' });
+  qc.setQueryData<ConsignmentDto>(['consignment', id], (old) => old && withChatRead(old));
 }

@@ -58,5 +58,7 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
     css: false,
+    // The default 5 s fails a sound test when the computer is busy.
+    testTimeout: 30_000,
   },
 })

@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react';
 import { Icon, Popover, Tabs } from '@/ui';
+import { useWindowOpen } from '@/components/ui/open-windows';
 import { businessClock } from '@/domain/businessTime';
 import { minutesSince, type AlertDto } from '@/domain/alerts';
-import { useAlerts } from '@/store/alertsContext';
+import { useAlerts, type CentreTab } from '@/store/alertsContext';
 import { AlertCard } from './AlertCard';
 import { DismissAlertModal } from './DismissAlertModal';
-
-type Tab = 'open' | 'mine' | 'resolved';
+import { UpdateCard } from './UpdateCard';
 
 /**
  * The bell in the top bar and the Alert Centre it opens. Operators and admins
@@ -14,7 +14,7 @@ type Tab = 'open' | 'mine' | 'resolved';
  */
 export function AlertBell() {
   const ctx = useAlerts();
-  const [tab, setTab] = useState<Tab>('open');
+  const windowOpen = useWindowOpen();
   const [dismissing, setDismissing] = useState<AlertDto | null>(null);
 
   const lists = useMemo(() => {
@@ -32,7 +32,7 @@ export function AlertBell() {
 
   const counted = ctx.open.filter((a) => a.status !== 'SNOOZED');
   const critical = counted.some((a) => a.severity === 'CRITICAL');
-  const list = lists[tab];
+  const tab = ctx.centreTab;
 
   const bell = (
     <button
@@ -64,6 +64,8 @@ export function AlertBell() {
         align="right"
         width={440}
         maxHeight={600}
+        // The Dismiss window opens from the Centre, so that one lies over it.
+        overWindow={windowOpen && !dismissing}
       >
         <div className="flex flex-col">
           <div className="flex items-center justify-between px-4 pb-1 pt-3">
@@ -83,19 +85,29 @@ export function AlertBell() {
           )}
           <div className="px-3">
             <Tabs
+              wrap
               value={tab}
-              onChange={(k) => setTab(k as Tab)}
+              onChange={(k) => ctx.setCentreTab(k as CentreTab)}
               items={[
                 { value: 'open', label: 'Open', count: lists.open.length },
                 { value: 'mine', label: 'Mine', count: lists.mine.length },
                 { value: 'resolved', label: 'Resolved today', count: lists.resolved.length },
+                { value: 'updates', label: 'Updates', count: ctx.updates.length },
               ]}
             />
           </div>
           <div className="flex flex-col divide-y">
-            {ctx.failed && !ctx.loaded ? (
+            {tab === 'updates' ? (
+              ctx.updates.length === 0 ? (
+                <Empty
+                  text={ctx.updatesFailed ? "Couldn't load today's updates." : 'No pickups or deliveries completed yet today.'}
+                />
+              ) : (
+                ctx.updates.map((u) => <UpdateCard key={u.id} update={u} ctx={ctx} />)
+              )
+            ) : ctx.failed && !ctx.loaded ? (
               <Empty text="Couldn't load alerts. They'll appear as soon as the server answers." />
-            ) : list.length === 0 ? (
+            ) : lists[tab].length === 0 ? (
               <Empty
                 text={
                   tab === 'open'
@@ -106,7 +118,7 @@ export function AlertBell() {
                 }
               />
             ) : (
-              list.map((a) => (
+              lists[tab].map((a) => (
                 <div key={a.id} className="py-1">
                   <AlertCard
                     alert={a}

@@ -18,6 +18,10 @@ export const CHAT_CONVERSATIONS_KEY = ['chat', 'conversations'] as const;
 export const chatMessagesKey = (conversationId: string) =>
   ['chat', 'messages', conversationId] as const;
 
+/** An order's chat is `[ORDER_CHAT_ROOT, order id]`: it is asked for by its order, never listed. */
+export const ORDER_CHAT_ROOT = 'order-chat';
+export const orderChatKey = (consignmentId: string) => [ORDER_CHAT_ROOT, consignmentId] as const;
+
 type MessagesCache = InfiniteData<ChatMessagesPage> | undefined;
 
 /* ------------------------------------------------------------------ */

@@ -15,6 +15,8 @@ interface PinLayerProps {
   openTaskId: string | null;
   /** Ids in the multi-selection, for the pin's selected look. */
   selectedTaskIds: string[];
+  /** Orders on the driver's other routes. Stable, like `onSelect`. */
+  dimmedTaskIds: ReadonlySet<string>;
   /** Must be referentially stable, or every pin re-renders. */
   onSelect: (taskId: string, taskIds: string, additive: boolean) => void;
   /** The open task, so its collection leg can be drawn. */
@@ -36,6 +38,7 @@ function PinLayerImpl({
   colorIndexOf,
   openTaskId,
   selectedTaskIds,
+  dimmedTaskIds,
   onSelect,
   openPin,
 }: PinLayerProps) {
@@ -75,21 +78,28 @@ function PinLayerImpl({
         />
       )}
 
-      {groups.map((group) => (
-        <TaskPin
-          key={group.key}
-          taskId={group.lead.id}
-          lat={group.lat}
-          lng={group.lng}
-          colour={pinColour(group.lead, colourMode, colorIndexOf)}
-          glyph={glyph}
-          taskIds={group.pins.map((p) => p.id).join(',')}
-          selected={group.pins.some((p) => p.id === openTaskId)}
-          inSelection={group.pins.some((p) => selectedSet.has(p.id))}
-          count={group.pins.length}
-          onSelect={onSelect}
-        />
-      ))}
+      {groups.map((group) => {
+        const selected = group.pins.some((p) => p.id === openTaskId);
+        const inSelection = group.pins.some((p) => selectedSet.has(p.id));
+        return (
+          <TaskPin
+            key={group.key}
+            taskId={group.lead.id}
+            lat={group.lat}
+            lng={group.lng}
+            colour={pinColour(group.lead, colourMode, colorIndexOf)}
+            glyph={glyph}
+            taskIds={group.pins.map((p) => p.id).join(',')}
+            selected={selected}
+            inSelection={inSelection}
+            count={group.pins.length}
+            // One marker can stand for orders of two routes, so it only fades
+            // when every one of them is elsewhere.
+            dimmed={!selected && !inSelection && group.pins.every((p) => dimmedTaskIds.has(p.id))}
+            onSelect={onSelect}
+          />
+        );
+      })}
     </>
   );
 }

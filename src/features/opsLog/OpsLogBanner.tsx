@@ -2,15 +2,26 @@
  * The red "cancelled by customer" banner shown above every tab of the order
  * view while a cancellation stands (not reinstated, not retracted).
  *
- * The order keeps its status — there is no CANCELLED state — so what the
- * operator should do next depends on where the job physically is, which is
- * read from the CURRENT status, not the status when the note was written.
- * The server refuses any assignment while it stands; Reinstate withdraws it.
+ * Recording a cancellation sets the order to Cancelled, and Reinstate withdraws
+ * it and reopens the order. What the operator still has to do depends on where
+ * the job physically is. Cancelled does not say that, so for a cancelled order
+ * it is read from the status the note was written at. An order can also stand
+ * under a cancellation without being Cancelled (a note from before cancelling
+ * changed the status, or an order marked Failed since); then the current status
+ * decides. The server refuses any assignment while it stands.
  */
 import { useId, useState } from 'react';
 import { Button, Textarea } from '@/ui';
 import { useOpsLog, useOpsLogActions } from './useOpsLog';
-import { OPS_REASON_MAX, OPS_REASON_MIN, channelLabel, errorText, formatOpsTime, opsStatusLabel } from './opsLogFormat';
+import {
+  OPS_REASON_MAX,
+  OPS_REASON_MIN,
+  channelLabel,
+  errorText,
+  formatOpsTime,
+  opsStatusLabel,
+  reinstateEffect,
+} from './opsLogFormat';
 
 export interface OpsLogBannerProps {
   consignmentId: string;
@@ -72,6 +83,8 @@ export function OpsLogBanner({ consignmentId, status, driverName, onUnassign }: 
   };
 
   const channel = channelLabel(cancellation.contactChannel);
+  const isCancelled = status === 'CANCELLED';
+  const jobStage = isCancelled ? cancellation.statusAtWrite : status;
 
   return (
     <section
@@ -112,10 +125,25 @@ export function OpsLogBanner({ consignmentId, status, driverName, onUnassign }: 
         {status === 'UNASSIGNED' && (
           <span className="text-xs">No driver can be assigned while this stands.</span>
         )}
-        {STARTED.has(status) && (
-          <span className="text-xs font-medium">The driver can't be removed once started — call {driver}.</span>
+        {isCancelled && (
+          <span className="flex-1 basis-60 text-xs">
+            Recording this set the order to Cancelled and closed it to the driver. No driver can be assigned until it
+            is reinstated.
+          </span>
         )}
-        {COLLECTED.has(status) && (
+        {status === 'FAILED' && (
+          <span className="flex-1 basis-60 text-xs">
+            The order is marked Failed. Use Change status to restart it.
+          </span>
+        )}
+        {STARTED.has(jobStage) && (
+          <span className="text-xs font-medium">
+            {isCancelled
+              ? `The job had already started — call ${driver}.`
+              : `The job has already started — call ${driver}, then set it to Cancelled with Change status.`}
+          </span>
+        )}
+        {COLLECTED.has(jobStage) && (
           <span className="text-xs font-medium">Goods already collected — treat as a return to sender.</span>
         )}
 
@@ -177,7 +205,7 @@ export function OpsLogBanner({ consignmentId, status, driverName, onUnassign }: 
             }}
           />
           <p id={`${uid}-hint`} className="text-[11px] text-muted-foreground">
-            The cancellation stays in the Ops Log; drivers can be assigned again. At least {OPS_REASON_MIN} characters.
+            The cancellation stays in the Ops Log; {reinstateEffect(status)}. At least {OPS_REASON_MIN} characters.
           </p>
           {reinstateError && (
             <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">

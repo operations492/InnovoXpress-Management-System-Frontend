@@ -5,7 +5,7 @@
  */
 import type { Driver, Task, TaskItem } from './types';
 import type { TaskTab } from './status';
-import { addDays, startOfDay, timeOfDayMinutes, toISO } from './format';
+import { addDays, mainNumber, startOfDay, timeOfDayMinutes, toISO } from './format';
 import { businessNow } from './businessTime';
 
 export interface TaskFilters {
@@ -97,13 +97,29 @@ function matchChecklists(task: Task, f: TaskFilters): boolean {
 function matchQuery(task: Task, q: string): boolean {
   if (!q) return true;
   const s = q.toLowerCase();
-  return [task.dest, task.recipient, task.description, task.driver, task.id, task.externalId, task.merchant]
+  return [
+    task.dest,
+    task.recipient,
+    task.description,
+    task.driver,
+    task.id,
+    task.orderNo,
+    task.externalId,
+    task.merchant,
+  ]
     .some((v) => (v ?? '').toLowerCase().includes(s));
 }
+
+/** "999" before "1001". One collator, because making one per comparison is slow. */
+const byNumber = new Intl.Collator(undefined, { numeric: true });
 
 function sortTasks(rows: Task[], sortKey: string | null, sortDir: 'asc' | 'desc'): Task[] {
   if (!sortKey) return rows;
   const dir = sortDir === 'desc' ? -1 : 1;
+  // This column shows the External ID when there is one, so it sorts by the number on screen.
+  if (sortKey === 'orderNo') {
+    return [...rows].sort((a, b) => byNumber.compare(mainNumber(a), mainNumber(b)) * dir);
+  }
   return [...rows].sort((a, b) => {
     const av = (a as unknown as Record<string, unknown>)[sortKey];
     const bv = (b as unknown as Record<string, unknown>)[sortKey];

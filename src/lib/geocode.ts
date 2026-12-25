@@ -190,8 +190,8 @@ export class GeocodeHttpError extends Error {
  * address-only `geocode` endpoint rather than the fuzzy, typeahead `search`
  * above: on a real 36-stop manifest `search` pinned several stops to the
  * middle of the street, `geocode` found 35 of 36 to the building. Null when
- * nothing matches. The free tier rate-limits bursts (429 at 4 in parallel),
- * so callers send these one at a time.
+ * nothing matches. The free tier rate-limits bursts (429 at 4 at once), so
+ * callers start them one after another, 220 ms apart (see pinLookup.ts).
  */
 export async function geocodeAddress(
   query: string,

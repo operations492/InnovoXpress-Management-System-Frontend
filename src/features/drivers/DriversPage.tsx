@@ -1,10 +1,12 @@
 /**
  * Drivers — the courier roster.
  *
- * Everything about a driver lives here: identity, their phone-app login (a
- * generated email and password, created with them and readable again by admins
- * in Edit), shift state, live load, photo and ID card. Drivers leave by being
- * deactivated, so their deliveries still say who made them.
+ * Everything about a driver lives here: identity, their phone-app login (the
+ * email and password dispatch types when adding them), shift state, live load,
+ * photo and ID card. Drivers leave by being deactivated, so their deliveries
+ * still say who made them.
+ *
+ * Operators add drivers and set app passwords; every other change is admin-only.
  */
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { Avatar, Button, ConfirmDialog, DataTable, Icon, Input, type ColumnDef } from '@/ui';
@@ -15,6 +17,7 @@ import { useDriversStore } from '@/store/DriversProvider';
 import { canDelete, shiftLabel, type Driver } from '@/domain/driver';
 import { DriverFormDialog } from './components/DriverFormDialog';
 import { DriverDocumentsDialog } from './components/DriverDocumentsDialog';
+import { SetPasswordDialog } from './components/SetPasswordDialog';
 import { useDriverActions } from './hooks/useDriverActions';
 
 /* Cell renderers shared by the table (desktop) and the cards (phones). */
@@ -120,6 +123,12 @@ export function DriversPage() {
     null,
   );
   const [docsFor, setDocsFor] = useState<Driver | null>(null);
+  // The window follows the roster if this driver's login changes meanwhile. If the
+  // driver is gone it keeps the row it opened with, so the server's reason stays
+  // readable.
+  const [passwordFor, setPasswordFor] = useState<{ driver: Driver } | null>(null);
+  const passwordDriver =
+    store.drivers.find((d) => d.id === passwordFor?.driver.id) ?? passwordFor?.driver ?? null;
   const [confirm, setConfirm] = useState<Driver | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -147,14 +156,15 @@ export function DriversPage() {
           </Button>
         )}
         {isAdmin && (
+          <Button variant="ghost" size="sm" onClick={() => setDialog({ mode: 'edit', driver: d })}>
+            Edit
+          </Button>
+        )}
+        <Button variant="ghost" size="sm" onClick={() => setPasswordFor({ driver: d })}>
+          Set password
+        </Button>
+        {isAdmin && (
           <>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setDialog({ mode: 'edit', driver: d })}
-            >
-              Edit
-            </Button>
             <Button variant="ghost" size="sm" onClick={() => void actions.setActive(d, !d.active)}>
               {d.active ? 'Deactivate' : 'Reactivate'}
             </Button>
@@ -204,7 +214,8 @@ export function DriversPage() {
           Drivers
         </h1>
         <p className="mt-0.5 text-[13px] text-muted-foreground">
-          The courier roster. Adding a driver creates their app login too; Edit shows it.
+          The courier roster. Adding a driver creates their app login too, with the email and
+          password you type.
         </p>
       </div>
 
@@ -214,16 +225,14 @@ export function DriversPage() {
             <b className="font-semibold text-foreground">{rows.length}</b> of {store.drivers.length}{' '}
             · {store.drivers.filter((d) => d.onShift && d.active).length} on shift
           </span>
-          {isAdmin && (
-            <Button
-              variant="primary"
-              size="sm"
-              leadingIcon={<Icon name="plus" size={14} />}
-              onClick={() => setDialog({ mode: 'create', driver: null })}
-            >
-              New driver
-            </Button>
-          )}
+          <Button
+            variant="primary"
+            size="sm"
+            leadingIcon={<Icon name="plus" size={14} />}
+            onClick={() => setDialog({ mode: 'create', driver: null })}
+          >
+            New driver
+          </Button>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-b border-border p-2 max-sm:[&>button]:min-h-9">
@@ -267,8 +276,22 @@ export function DriversPage() {
         )}
       </div>
 
+      {/* These two close themselves after a save. One closed while still saving must
+          not take down a window opened since, so each closes only its own. */}
       {dialog && (
-        <DriverFormDialog open driver={dialog.driver} onClose={() => setDialog(null)} />
+        <DriverFormDialog
+          open
+          driver={dialog.driver}
+          canEdit={isAdmin}
+          onClose={() => setDialog((now) => (now === dialog ? null : now))}
+        />
+      )}
+
+      {passwordDriver && (
+        <SetPasswordDialog
+          driver={passwordDriver}
+          onClose={() => setPasswordFor((now) => (now === passwordFor ? null : now))}
+        />
       )}
 
       {docsFor && (

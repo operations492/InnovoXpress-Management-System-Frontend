@@ -9,7 +9,8 @@ import { supabase } from './supabase';
  * different authorization (an `is_ops_user()` check in Postgres) and a different
  * lifecycle.
  *
- * The payload is an invalidation and nothing more — `{ id, op }`. Realtime
+ * The payload is an invalidation and nothing more — `{ id, op }`, plus the ids
+ * of a block of orders written together. Realtime
  * computes channel authorization when a client joins and caches it for the life
  * of the connection, so nobody can be promptly revoked from a shared topic;
  * that is why the server sends no task data over it, and why this module never
@@ -18,14 +19,26 @@ import { supabase } from './supabase';
 
 export const DISPATCH_TOPIC = 'dispatch:tasks';
 export const DISPATCH_EVENT = 'map.task.changed';
+export const ORDER_CHAT_EVENT = 'order.chat.changed';
 
 export interface DispatchChange {
   id: string;
   op: 'upsert' | 'delete';
+  /** Orders written together (an import, a bulk assign): every id, `id` included. Absent for one order. */
+  ids?: string[];
+}
+
+/** `driver`: a driver wrote. `staff`: an operator wrote, or the driver changed. `read`: an operator read it. */
+export interface OrderChatChange {
+  /** The ORDER's id, not the conversation's. */
+  id: string;
+  op: 'driver' | 'staff' | 'read';
 }
 
 interface DispatchHandlers {
   onChange: (change: DispatchChange) => void;
+  /** An order's chat moved. Not an `onChange`: a message changes no order, so the map stays as it is. */
+  onChatChange: (change: OrderChatChange) => void;
   /**
    * Fires on the first join AND on every reconnect. Always reconcile here —
    * otherwise a laptop that slept for an hour wakes with a happily SUBSCRIBED
@@ -53,6 +66,10 @@ export function subscribeToDispatch(handlers: DispatchHandlers): () => void {
       .on('broadcast', { event: DISPATCH_EVENT }, (envelope) => {
         const change = (envelope as { payload?: DispatchChange }).payload;
         if (change?.id) handlers.onChange(change);
+      })
+      .on('broadcast', { event: ORDER_CHAT_EVENT }, (envelope) => {
+        const change = (envelope as { payload?: OrderChatChange }).payload;
+        if (change?.id) handlers.onChatChange(change);
       })
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') handlers.onSubscribed();

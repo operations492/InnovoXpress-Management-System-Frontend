@@ -39,6 +39,8 @@ export interface AddressValue {
 export interface AddressFieldProps {
   label: string;
   tone?: 'pickup' | 'drop';
+  /** The form can be saved without it, so an empty field is not shown as a mistake. */
+  optional?: boolean;
   value: AddressValue;
   onSave: (v: AddressValue) => void;
 }
@@ -47,7 +49,13 @@ export interface AddressFieldProps {
 /* The field shown in the form                                         */
 /* ================================================================== */
 
-export function AddressField({ label, tone = 'pickup', value, onSave }: AddressFieldProps) {
+export function AddressField({
+  label,
+  tone = 'pickup',
+  optional = false,
+  value,
+  onSave,
+}: AddressFieldProps) {
   const [open, setOpen] = useState(false);
   const pinned = value.lat !== null && value.lng !== null;
   const sub = [value.city, value.province, value.postcode].filter(Boolean).join(' · ');
@@ -56,10 +64,14 @@ export function AddressField({ label, tone = 'pickup', value, onSave }: AddressF
     <div className="flex min-w-0 flex-col gap-1.5">
       <span className="text-xs font-medium text-muted-foreground">
         {label}
-        <span aria-hidden className="ml-0.5 text-danger">
-          *
-        </span>
-        <span className="sr-only"> (required)</span>
+        {!optional && (
+          <>
+            <span aria-hidden className="ml-0.5 text-danger">
+              *
+            </span>
+            <span className="sr-only"> (required)</span>
+          </>
+        )}
       </span>
 
       <button
@@ -67,7 +79,7 @@ export function AddressField({ label, tone = 'pickup', value, onSave }: AddressF
         onClick={() => setOpen(true)}
         className={cn(
           'flex w-full items-center gap-2.5 rounded-md border px-3 py-2 text-left transition-colors hover:bg-accent',
-          pinned ? 'border-input' : 'border-danger/50',
+          pinned || optional ? 'border-input' : 'border-danger/50',
         )}
       >
         <span
@@ -88,6 +100,8 @@ export function AddressField({ label, tone = 'pickup', value, onSave }: AddressF
               <>
                 {sub || 'Pinned'} · {value.lat!.toFixed(4)}, {value.lng!.toFixed(4)}
               </>
+            ) : optional ? (
+              'No map pin yet'
             ) : (
               <span className="text-danger">No map pin yet — required</span>
             )}

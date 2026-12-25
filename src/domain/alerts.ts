@@ -6,7 +6,14 @@
 import { businessClock, formatInZone } from './businessTime';
 import type { HistoryEvent } from './types';
 
-export type AlertRule = 'NEEDS_DRIVER' | 'NOT_STARTED' | 'LATE_PICKUP' | 'LATE_DELIVERY' | 'DRIVER_SILENT';
+export type AlertRule =
+  | 'NEEDS_DRIVER'
+  | 'NOT_STARTED'
+  | 'LATE_PICKUP'
+  | 'LATE_DELIVERY'
+  | 'DRIVER_SILENT'
+  | 'DRIVER_SIGNED_OUT'
+  | 'LONG_WAIT';
 export type AlertSeverity = 'WARNING' | 'CRITICAL';
 export type AlertStatus = 'OPEN' | 'CLAIMED' | 'SNOOZED' | 'RESOLVED';
 
@@ -41,9 +48,17 @@ export interface AlertDto {
   resolvedBy: AlertPersonDto | null;
   lateMinutes: number | null;
   order: AlertOrderDto | null;
+  /** An alert about a driver: every order it is about now, most urgent first. Empty for the others. */
   orders: AlertOrderDto[];
-  driver: { id: string; name: string; userId: string | null } | null;
-  facts: { silenceSince: string | null; lastPositionAt: string | null };
+  driver: { id: string; name: string; userId: string | null; mobile?: string | null } | null;
+  facts: {
+    silenceSince: string | null;
+    lastPositionAt: string | null;
+    signedOutAt?: string | null;
+    /** Long wait: the first Arrived at that stop. */
+    waitingSince?: string | null;
+    stop?: 'PICKUP' | 'DELIVERY' | null;
+  };
 }
 
 export interface AlertsMeta {
@@ -57,6 +72,41 @@ export interface AlertsPayload {
   open: AlertDto[];
   resolvedToday: AlertDto[];
   meta: AlertsMeta | null;
+}
+
+/* Updates: something went right. Read from the proofs, never saved as an alert. */
+
+export interface UpdateOrderDto {
+  id: string;
+  orderNo: string;
+  clientName: string;
+  proofId: string;
+}
+
+/** Pickups or deliveries that belong together: one signature, or one driver within a few minutes. */
+export interface UpdateDto {
+  /** Can change when a late proof joins the group: see `updateKeys`. */
+  id: string;
+  kind: 'PICKUP_COMPLETED' | 'DELIVERY_COMPLETED';
+  /** The newest proof in the group. */
+  at: string;
+  driver: AlertPersonDto | null;
+  orders: UpdateOrderDto[];
+}
+
+/** An order chat with messages from the driver that no operator has read. */
+export interface OrderMessageDto {
+  consignmentId: string;
+  orderNo: string;
+  clientReference: string | null;
+  driverName: string;
+  unread: number;
+  lastMessageAt: string;
+}
+
+export interface UpdatesPayload {
+  completed: UpdateDto[];
+  messages: OrderMessageDto[];
 }
 
 export interface AlertEventDto {
@@ -80,20 +130,33 @@ export function normalizeAlerts(raw: unknown): AlertsPayload {
   return { open, resolvedToday, meta };
 }
 
+/** The same rule for today's updates; a group of a kind this console does not know is left out. */
+export function normalizeUpdates(raw: unknown): UpdatesPayload {
+  const data = (raw as { data?: { completed?: unknown; messages?: unknown } } | null)?.data;
+  const completed = Array.isArray(data?.completed) ? (data.completed as (UpdateDto | null)[]) : [];
+  const messages = Array.isArray(data?.messages) ? (data.messages as (OrderMessageDto | null)[]) : [];
+  return {
+    completed: completed.filter((u): u is UpdateDto => !!u && u.kind in UPDATE_TITLE && !!u.orders?.length),
+    messages: messages.filter((m) => m !== null),
+  };
+}
+
 export const RULE_TITLE: Record<AlertRule, string> = {
   NEEDS_DRIVER: 'Needs a driver',
   NOT_STARTED: "Driver hasn't started",
   LATE_PICKUP: 'Late for pickup',
   LATE_DELIVERY: 'Late delivery',
   DRIVER_SILENT: 'Driver location not received',
+  DRIVER_SIGNED_OUT: 'Driver signed out',
+  LONG_WAIT: 'Long wait at stop',
 };
 
 export function alertTitle(rule: string): string {
   return RULE_TITLE[rule as AlertRule] ?? 'Alert';
 }
 
-/** The buttons on each alert, in order — exactly the set agreed for Phase 1. */
-export type AlertAction = 'assign' | 'reassign' | 'chat' | 'claim' | 'liveLocation' | 'snooze';
+/** The buttons on each alert, in order — exactly the set agreed. */
+export type AlertAction = 'assign' | 'reassign' | 'call' | 'chat' | 'claim' | 'liveLocation' | 'snooze';
 
 export const ALERT_ACTIONS: Record<AlertRule, AlertAction[]> = {
   NEEDS_DRIVER: ['assign', 'claim', 'snooze'],
@@ -101,10 +164,20 @@ export const ALERT_ACTIONS: Record<AlertRule, AlertAction[]> = {
   LATE_PICKUP: ['chat', 'claim', 'snooze', 'liveLocation'],
   LATE_DELIVERY: ['chat', 'claim', 'snooze', 'liveLocation'],
   DRIVER_SILENT: ['chat', 'liveLocation', 'claim'],
+  DRIVER_SIGNED_OUT: ['reassign', 'call', 'claim'],
+  LONG_WAIT: ['chat', 'claim', 'snooze', 'liveLocation'],
 };
 
 export function alertActions(rule: string): AlertAction[] {
   return ALERT_ACTIONS[rule as AlertRule] ?? ['claim'];
+}
+
+/**
+ * The orders an alert is about now. An alert about a driver also names one
+ * `order`, but only the first one it opened with, which may have moved on since.
+ */
+export function alertOrders(a: AlertDto): AlertOrderDto[] {
+  return a.orders.length ? a.orders : a.order ? [a.order] : [];
 }
 
 const MIN = 60_000;
@@ -165,6 +238,18 @@ export function alertSentence(a: AlertDto, nowMs: number): string {
       const more = a.orders.length > 1 ? ` (${a.orders.length} orders in progress)` : '';
       return `${driver} has sent no location for ${silent} while carrying a job${more}.`;
     }
+    case 'DRIVER_SIGNED_OUT': {
+      // The app also ends the shift when location is switched off, so it says both.
+      const at = a.facts.signedOutAt ? `, at ${clock(a.facts.signedOutAt)}` : '';
+      const jobs = `${a.orders.length || 1} ${a.orders.length > 1 ? 'jobs' : 'job'}`;
+      return `${driver} signed out, or location was turned off on the phone${at}, with ${jobs} still to do.`;
+    }
+    case 'LONG_WAIT': {
+      const where = a.facts.stop === 'DELIVERY' ? 'at the delivery stop' : 'at the pickup';
+      const waited = durationText(minutesSince(a.facts.waitingSince, nowMs));
+      const more = a.orders.length > 1 ? ` (${a.orders.length} orders)` : '';
+      return `${driver} arrived ${where} ${waited} ago and there is no proof yet${more}.`;
+    }
     default:
       return 'Something on this order needs attention.';
   }
@@ -203,7 +288,8 @@ export function alertHistoryEvents(events: AlertEventDto[]): HistoryEvent[] {
         text = `Alert snoozed${e.note ? ` ${e.note}` : ''}: ${title}`;
         break;
       case 'REOPENED':
-        text = `Alert back after snooze: ${title}`;
+        // A snooze ended, or another load has waited too long at the same stop.
+        text = `Alert is back: ${title}`;
         break;
       case 'DISMISSED':
         text = `Alert dismissed: ${title}${e.note ? ` — “${e.note}”` : ''}`;
@@ -232,3 +318,26 @@ export const popKey = (a: Pick<AlertDto, 'id' | 'notifiedAt'>) => `${a.id}:${a.n
 
 /** Is this alert asking the whole team for attention right now? */
 export const wantsAttention = (a: AlertDto) => a.status === 'OPEN' && !a.claimedBy;
+
+export const UPDATE_TITLE: Record<UpdateDto['kind'], string> = {
+  PICKUP_COMPLETED: 'Pickup completed',
+  DELIVERY_COMPLETED: 'Delivery completed',
+};
+
+/** "25 orders picked up by Ali". */
+export function updateSentence(u: UpdateDto): string {
+  const n = u.orders.length;
+  const what = u.kind === 'PICKUP_COMPLETED' ? 'picked up' : 'delivered';
+  return `${n} ${n === 1 ? 'order' : 'orders'} ${what}${u.driver ? ` by ${u.driver.name}` : ''}`;
+}
+
+export function messageTitle(m: OrderMessageDto): string {
+  return m.unread > 1 ? `${m.unread} new messages from ${m.driverName}` : `New message from ${m.driverName}`;
+}
+
+/**
+ * What a group is remembered by: its proofs. A late proof or a correction can
+ * move or join groups, so the group's id and time can change for old news.
+ */
+export const updateKeys = (u: UpdateDto) => u.orders.map((o) => `proof:${o.proofId}`);
+export const messageKey = (m: OrderMessageDto) => `msg:${m.consignmentId}:${m.lastMessageAt}`;

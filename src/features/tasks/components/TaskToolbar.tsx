@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Badge, Button, Icon, IconButton, Input, Select } from '@/ui';
 import type { IconName } from '@/ui';
 import type { RowTotals } from '@/domain/derive';
@@ -16,7 +17,9 @@ const isOpsFilter = (v: string): v is OpsFilter => v === 'any' || v === 'open' |
 export interface ToolbarActions {
   onNewTask: () => void;
   onAssign: () => void;
+  onRoute: () => void;
   onUnassign: () => void;
+  onChangeStatus: () => void;
   onTableSettings: () => void;
   onEditFirst: () => void;
   onClearSelection: () => void;
@@ -30,6 +33,8 @@ interface TaskToolbarProps {
   actions: ToolbarActions;
   opsFilter: OpsFilter;
   onOpsFilterChange: (f: OpsFilter) => void;
+  /** Shown in both bars: that not every order is loaded. On the left, because pop-ups lie over the right. */
+  older: ReactNode;
 }
 
 function GroupIcon({ name, title, onClick }: { name: IconName; title: string; onClick: () => void }) {
@@ -48,16 +53,35 @@ export function TaskToolbar({
   actions,
   opsFilter,
   onOpsFilterChange,
+  older,
 }: TaskToolbarProps) {
   if (selectedCount > 0) {
     return (
-      <div className="flex items-center gap-3 border-b bg-muted px-3 py-2 sm:px-4">
+      <div className="flex flex-wrap items-center gap-3 border-b bg-muted px-3 py-2 sm:px-4">
         <Button size="sm" variant="utility" leadingIcon={<Icon name="user" size={15} />} onClick={actions.onAssign}>
           Assign
+        </Button>
+        <Button
+          size="sm"
+          variant="utility"
+          leadingIcon={<Icon name="navigation" size={15} />}
+          onClick={actions.onRoute}
+        >
+          Assign & route
         </Button>
         <Button size="sm" variant="utility" leadingIcon={<Icon name="x" size={15} />} onClick={actions.onUnassign}>
           Unassign
         </Button>
+        <Button
+          size="sm"
+          variant="utility"
+          leadingIcon={<Icon name="refresh" size={15} />}
+          onClick={actions.onChangeStatus}
+        >
+          Change status
+        </Button>
+
+        {older}
 
         <div className="flex-1" />
 
@@ -83,6 +107,8 @@ export function TaskToolbar({
         <GroupIcon name="pencil" title="Edit" onClick={actions.onEditFirst} />
         <GroupIcon name="columns" title="Table settings" onClick={actions.onTableSettings} />
       </div>
+
+      {older}
 
       <div className="flex-1" />
 

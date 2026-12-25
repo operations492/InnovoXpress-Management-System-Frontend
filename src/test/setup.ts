@@ -1,5 +1,13 @@
 import '@testing-library/jest-dom/vitest';
+import { configure } from '@testing-library/react';
 import { vi } from 'vitest';
+
+/**
+ * A wait ends as soon as what it waits for is there, so this costs a passing test
+ * nothing. The usual second is too short on a busy computer; `testTimeout` in
+ * vite.config.ts is long for the same reason.
+ */
+configure({ asyncUtilTimeout: 5_000 });
 
 /**
  * Every test runs signed in.

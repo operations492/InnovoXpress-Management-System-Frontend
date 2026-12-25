@@ -5,18 +5,17 @@
  * URL and in the database are the same string. Pretty text comes from
  * STATUS_META[...].label.
  *
- * The chain is linear and forward-only. Each edge is guarded by the mechanism
- * allowed to traverse it:
+ * Eight of the ten are steps on a path, and a driver only ever moves forward
+ * along it. Each edge is guarded by the mechanism allowed to traverse it:
  *   ASSIGNMENT — attaching or detaching a driver
  *   MANUAL     — a dispatcher/driver moving the job along
  *   POD        — completed only by uploading proof of delivery
  *
- * PICKED_UP and DELIVERED are POD-gated, which is why they never appear in
- * changeStatusOptions(): marking goods collected or delivered without evidence
- * is the exact thing this design prevents.
+ * FAILED and CANCELLED are not steps: the job ended without a delivery.
  *
- * There is deliberately no FAILED or CANCELLED. Adding them later is an additive
- * change here plus an enum append on the backend.
+ * Dispatch is not held to the path. Change status can set any of the ten at any
+ * time, with a reason (POST /api/consignments/override-status), so a Picked Up
+ * or Delivered order does not always have a proof behind it.
  */
 export const TASK_STATUSES = [
   'UNASSIGNED',
@@ -27,9 +26,31 @@ export const TASK_STATUSES = [
   'EN_ROUTE_TO_DELIVERY',
   'AT_DELIVERY',
   'DELIVERED',
+  'FAILED',
+  'CANCELLED',
 ] as const;
 
 export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+/** All ten, in lifecycle order: what Change status offers. */
+export const ALL_STATUSES: readonly TaskStatus[] = TASK_STATUSES;
+
+/**
+ * Work still to be done. This is what "not Delivered" used to mean, and it no
+ * longer does: a failed or cancelled order is not delivered either.
+ */
+export const OPEN_STATUSES: readonly TaskStatus[] = [
+  'UNASSIGNED',
+  'ASSIGNED',
+  'EN_ROUTE_TO_PICKUP',
+  'AT_PICKUP',
+  'PICKED_UP',
+  'EN_ROUTE_TO_DELIVERY',
+  'AT_DELIVERY',
+];
+
+/** The path itself, in order. FAILED and CANCELLED are not steps on it. */
+const STEPS: readonly TaskStatus[] = [...OPEN_STATUSES, 'DELIVERED'];
 
 export type Gate = 'ASSIGNMENT' | 'MANUAL' | 'POD';
 
@@ -37,8 +58,8 @@ export interface StatusMeta {
   label: string;
   description: string;
   colorVar: string;
-  /** How this status is reached. Lets the UI stop guessing what is settable. */
-  gate: Gate;
+  /** How the ordinary flow reaches this status. Null: only dispatch sets it. */
+  gate: Gate | null;
 }
 
 export const STATUS_META: Record<TaskStatus, StatusMeta> = {
@@ -68,7 +89,7 @@ export const STATUS_META: Record<TaskStatus, StatusMeta> = {
   },
   PICKED_UP: {
     label: 'Picked Up',
-    description: 'Pickup photo and signature captured.',
+    description: 'The driver has the goods on board.',
     colorVar: 'var(--status-collected)',
     gate: 'POD',
   },
@@ -86,9 +107,21 @@ export const STATUS_META: Record<TaskStatus, StatusMeta> = {
   },
   DELIVERED: {
     label: 'Delivered',
-    description: 'Delivery photo and signature captured. Job complete.',
+    description: 'Handed over to the receiver. Job complete.',
     colorVar: 'var(--status-success)',
     gate: 'POD',
+  },
+  FAILED: {
+    label: 'Failed',
+    description: 'The job could not be completed.',
+    colorVar: 'var(--status-danger)',
+    gate: null,
+  },
+  CANCELLED: {
+    label: 'Cancelled',
+    description: 'The job was called off.',
+    colorVar: 'var(--status-cancelled)',
+    gate: null,
   },
 };
 
@@ -104,10 +137,45 @@ export function isTaskStatus(v: string): v is TaskStatus {
   return (TASK_STATUSES as readonly string[]).includes(v);
 }
 
+/* ----------------------------------------------------------------- questions */
+
+// These take a plain string because map pins and alerts carry the raw wire value.
+
+export function isOpenStatus(status: TaskStatus | string): boolean {
+  return (OPEN_STATUSES as readonly string[]).includes(status);
+}
+
+/** Ended without a delivery. The driver, if any, is kept for the record. */
+export function isClosedOff(status: TaskStatus | string): boolean {
+  return status === 'FAILED' || status === 'CANCELLED';
+}
+
+/** How far along the path a status is; -1 for FAILED and CANCELLED. */
+export function stepOf(status: TaskStatus | string): number {
+  return (STEPS as readonly string[]).indexOf(status);
+}
+
+/**
+ * Whether an order in this status must have a driver: every step after
+ * Unassigned. A failed or cancelled order may have one or none.
+ */
+export function needsDriver(status: TaskStatus | string): boolean {
+  return stepOf(status) > 0;
+}
+
+/**
+ * An order can be edited at any status. Once the run has started the edit
+ * contradicts something that really happened, so the server asks why.
+ */
+export function needsEditReason(status: TaskStatus | string): boolean {
+  return status !== 'UNASSIGNED' && status !== 'ASSIGNED';
+}
+
 /* ------------------------------------------------------------------ transitions */
 
 /**
- * Mirrors backend/src/constants/statusFlow.ts. Kept as data rather than a set of
+ * The ordinary path, for drivers and dispatch alike. Mirrors
+ * backend/src/constants/statusFlow.ts. Kept as data rather than a set of
  * conditionals so the UI can never offer an edge the server will reject.
  */
 export const TRANSITIONS: Record<TaskStatus, Partial<Record<TaskStatus, Gate>>> = {
@@ -119,6 +187,8 @@ export const TRANSITIONS: Record<TaskStatus, Partial<Record<TaskStatus, Gate>>> 
   EN_ROUTE_TO_DELIVERY: { AT_DELIVERY: 'MANUAL' },
   AT_DELIVERY: { DELIVERED: 'POD' },
   DELIVERED: {},
+  FAILED: {},
+  CANCELLED: {},
 };
 
 export function canTransition(from: TaskStatus, to: TaskStatus, via: Gate): boolean {
@@ -126,7 +196,8 @@ export function canTransition(from: TaskStatus, to: TaskStatus, via: Gate): bool
 }
 
 /**
- * What a plain status change may set, given where the order is now.
+ * What a plain status change (PATCH /status) may set, given where the order is
+ * now. Change status by dispatch is not limited to this; it offers ALL_STATUSES.
  *
  * Signature changed from (driverAssigned: boolean): the rule is about the
  * current state, not the driver. Returns at most one option, because the chain
@@ -137,7 +208,7 @@ export function changeStatusOptions(current: TaskStatus): TaskStatus[] {
   return (Object.keys(edges) as TaskStatus[]).filter((to) => edges[to] === 'MANUAL');
 }
 
-/** Terminal: nothing follows DELIVERED. */
+/** Terminal: nothing on the ordinary path follows DELIVERED, FAILED or CANCELLED. */
 export function isTerminal(status: TaskStatus): boolean {
   return Object.keys(TRANSITIONS[status] ?? {}).length === 0;
 }
@@ -145,14 +216,12 @@ export function isTerminal(status: TaskStatus): boolean {
 /**
  * A driver can be given or swapped only before the run starts — the same rule the
  * server enforces in assignDriver, which refuses every later status.
+ *
+ * CANCELLED is let through on purpose: the server refuses it with
+ * CANCELLATION_ON_FILE, and that answer is what opens "Reinstate & assign".
  */
 export function canAssignDriver(status: TaskStatus): boolean {
-  return status === 'UNASSIGNED' || status === 'ASSIGNED';
-}
-
-/** The order can still be edited before it physically moves. */
-export function isEditable(status: TaskStatus): boolean {
-  return status === 'UNASSIGNED' || status === 'ASSIGNED';
+  return status === 'UNASSIGNED' || status === 'ASSIGNED' || status === 'CANCELLED';
 }
 
 /* ------------------------------------------------------------------------ tabs */

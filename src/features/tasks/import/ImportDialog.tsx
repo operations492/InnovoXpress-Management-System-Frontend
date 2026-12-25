@@ -1,50 +1,66 @@
 /**
  * Import orders from an Excel / CSV manifest — Upload › Match › Review.
  *
- *  1. Upload: the file, plus what every order in it shares (customer, pickup,
- *     date and windows, service level, optional driver).
+ *  1. Upload: the file, plus what its orders share (customer, pickup, date,
+ *     optional driver, and the service level of rows that name none).
  *  2. Match: which column feeds which field, remembered per customer.
- *  3. Review: every row looked up on the map (one at a time — TomTom answers
- *     429 to parallel bursts), checked, then sent in chunks of 25 to
- *     `POST /api/consignments/import`. The server reports
- *     per row and never rolls back, so this window does the same: what was
- *     created stays created, and "Retry failed" re-sends only the rest.
+ *  3. Review: every row is checked and looked up on the map, then sent in
+ *     chunks of 100 to `POST /api/consignments/import`. Create does not wait for
+ *     the lookups: an order created without its pin gets it in the background
+ *     (pinBacklog.ts), also after this window is closed. The server reports per
+ *     row and never rolls back, so this window does the same: what was created
+ *     stays created, and "Retry failed" re-sends only the rest. Every row carries
+ *     a key made when the file was read, so re-sending never creates it twice.
  *
  * Same modal shell as New consignment. Messages are inline, never toasts.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckIcon } from 'lucide-react';
 import { Button, Modal } from '@/ui';
 import type { SelectOption } from '@/ui';
 import { cn } from '@/lib/utils';
+import { shortDate } from '@/domain/format';
 import { ApiError, api } from '@/lib/api';
 import type { DriverDto } from '@/lib/api';
+import type { SummaryRow } from '@/domain/mappers';
+import { newClientMessageId } from '@/lib/chatCache';
 import { CONSIGNMENTS_KEY, DRIVERS_KEY, useServiceLevels } from '@/store/TasksProvider';
 import type { PickedCustomer } from '@/features/quotes/components/CustomerPicker';
 import type { AddressValue } from '../components/AddressAutocomplete';
 import { IMPORT_FIELDS, normaliseHeader } from './importFields';
 import type { ImportFieldKey } from './importFields';
-import { autoMatch, buildPayload, extractRows, findHeaderRow, geocodeQuery } from './parseSheet';
-import type { CreateOrderPayload, FileDefaults, Grid, Mapping, Pin } from './parseSheet';
+import {
+  autoMatch,
+  buildPayload,
+  extractRows,
+  findHeaderRow,
+  geocodeQuery,
+  matchServiceLevel,
+  unreadTimeColumns,
+} from './parseSheet';
+import type { CreateOrderPayload, FileDefaults, ImportRow, Mapping, Pin, SheetCells } from './parseSheet';
 import { downloadTemplate, readSheetFile } from './readWorkbook';
 import { readClientPrefs, readLastClient, saveImportPrefs } from './importStorage';
-import type { StoredPickup } from './importStorage';
-import { defaultImportTimes, resolveImportTimes } from './importTimes';
+import type { PinJob, StoredPickup } from './importStorage';
+import { businessInstant, defaultImportDate, resolveRowTimes } from './importTimes';
+import { kickPinBacklog, ordersWaiting, queuePins, watchPinBacklog } from './pinBacklog';
 import { cachedPin, runPinLookups } from './pinLookup';
-import { chunk, countStatuses, markForResend, rowStatuses, sendableRows } from './reviewModel';
+import { chunk, countStatuses, rowStatuses, sendableRows, withAnswer } from './reviewModel';
 import type { Outcome, ReviewRow } from './reviewModel';
 import { UploadStep } from './UploadStep';
 import type { FileSettings, SheetInfo } from './UploadStep';
 import { MatchStep } from './MatchStep';
 import { ReviewStep } from './ReviewStep';
 
-/** The server's own limit per request is 200; one file never exceeds it either. */
-const MAX_ROWS = 200;
-/** ~3 s per order from a far client: small chunks keep the progress line moving. */
-const SEND_CHUNK = 25;
-const ASSIGN_CHUNK = 200;
+const MAX_ROWS = 1000;
+/** One block on the server: saved together, one change signal. */
+const SEND_CHUNK = 100;
+/** The server's limit per request (MAX_BULK_ASSIGN). */
+const ASSIGN_CHUNK = 500;
+/** The most orders the server lists at once. */
+const LIST_PAGE = 500;
 
 type Step = 'upload' | 'match' | 'review';
 const STEPS: Array<{ key: Step; label: string }> = [
@@ -55,7 +71,7 @@ const STEPS: Array<{ key: Step; label: string }> = [
 
 const EMPTY_ADDRESS: AddressValue = { line1: '', province: '', city: '', postcode: '', lat: null, lng: null };
 const CONNECTION_MESSAGE =
-  'Connection or server problem — orders in the batch being sent may have been created. They are marked below: check the orders table, then use Resend only on those that are missing.';
+  'Connection or server problem — some orders may already be saved. Press Retry failed: no order is created twice.';
 
 const messageOf = (e: unknown, fallback = 'Something went wrong'): string =>
   e instanceof Error && e.message ? e.message : fallback;
@@ -96,15 +112,18 @@ function initialMapping(headers: string[], remembered: Record<string, ImportFiel
   return out;
 }
 
+/** One collator: `localeCompare` with options builds a new one per comparison, ~230 ms for 1,000 orders. */
+const byOrderNo = new Intl.Collator(undefined, { numeric: true }).compare;
+
 interface RunNote {
   /** Set when a request threw and the run stopped. */
   stopped: string | null;
-  assign: { ok: boolean; text: string } | null;
+  /**
+   * Over every run of this window. `left`: the orders created and still without a driver.
+   * `elsewhere`: how many somebody else gave to another driver before a retry got to them.
+   */
+  assign: { assigned: number; elsewhere: number; left: string[]; text: string } | null;
 }
-
-/** A retry adds to what earlier runs said about assigning — "5 left unassigned" is still true. */
-const mergeAssign = (before: RunNote['assign'], now: RunNote['assign']): RunNote['assign'] =>
-  before && now ? { ok: before.ok && now.ok, text: `${before.text}. ${now.text}` } : (before ?? now);
 
 export function ImportDialog({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
@@ -130,7 +149,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
     pickup: EMPTY_ADDRESS,
     contactName: '',
     contactPhone: '',
-    times: defaultImportTimes(),
+    date: defaultImportDate(),
     serviceLevelId: '',
     driverId: '',
   }));
@@ -139,7 +158,8 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
   const [lookupRun, setLookupRun] = useState(0);
   /** Rows the current Review run had to look up (cached answers excluded). */
   const [lookupTotal, setLookupTotal] = useState(0);
-  const pinCache = useRef(new Map<string, Pin | null>());
+  /** Made when a file is read; with the sheet row it is the row's retry key. The same file next week gets a new one. */
+  const importId = useRef('');
   /** Pins fixed by hand and rows removed, by sheet row: both outlive Back → Match → Review. */
   const manualPins = useRef(new Map<number, Pin>());
   const removedRows = useRef(new Set<number>());
@@ -214,28 +234,34 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
       setFileError(message);
     };
     try {
-      let grid: Grid;
+      let cells: SheetCells;
       try {
-        grid = await readSheetFile(file);
+        cells = await readSheetFile(file);
       } catch {
         fail(`Couldn't read “${file.name}”. Save it as .xlsx or .csv and try again.`);
         return;
       }
+      const { grid } = cells;
       const headerRow = findHeaderRow(grid);
       if (headerRow < 0) {
         fail("Couldn't find the header row — the table needs column names like Name, Address, City");
         return;
       }
-      const dataRows = grid.slice(headerRow + 1).filter((r) => !isBlankRow(r)).length;
+      // The lines Review will show, so without a TOTAL. None if no column could be matched yet: count them all.
+      const dataRows =
+        extractRows(grid, headerRow, autoMatch(grid[headerRow] ?? [])).length ||
+        grid.slice(headerRow + 1).filter((r) => !isBlankRow(r)).length;
       if (dataRows === 0) {
         fail('There are no orders under the header row.');
         return;
       }
       if (dataRows > MAX_ROWS) {
-        fail(`This file has ${dataRows} rows. Max ${MAX_ROWS} orders per file — split the file`);
+        const max = MAX_ROWS.toLocaleString('en-US');
+        fail(`This file has ${dataRows.toLocaleString('en-US')} rows. Max ${max} orders per file — split the file`);
         return;
       }
-      setSheet({ fileName: file.name, grid, headerRow, dataRows });
+      importId.current = newClientMessageId();
+      setSheet({ fileName: file.name, ...cells, headerRow, dataRows });
       setMapping(null);
       setRows([]);
       setRunNote(null);
@@ -262,13 +288,12 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
   /* ------------------------------------------------------- upload checks */
 
   const { customer, pickup } = settings;
-  const timeCheck = useMemo(() => resolveImportTimes(settings.times), [settings.times]);
   const pickupPinned = pickup.lat !== null && pickup.lng !== null && pickup.line1.trim() !== '';
   const uploadBlockers = [
     ...(sheet ? [] : ['A file']),
     ...(customer ? [] : ['Customer']),
     ...(!pickupPinned ? ['Pickup address'] : !pickup.city.trim() ? ['Pickup city (open the pickup address)'] : []),
-    ...(timeCheck.instants ? [] : ['Valid date and times']),
+    ...(businessInstant(settings.date, '00:00') ? [] : ['Date']),
   ];
 
   const serviceLevelOptions: SelectOption[] = [
@@ -298,18 +323,31 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
   const setColumn = (column: number, field: ImportFieldKey | null) =>
     setMapping((m) => m && m.map((k, i) => (i === column ? field : field && k === field ? null : k)));
 
+  const unreadTimes = useMemo(
+    () => (sheet && mapping ? unreadTimeColumns(sheet, sheet.headerRow, mapping) : []),
+    [sheet, mapping],
+  );
+  const timesNote = unreadTimes.length > 0 && (
+    <p className="rounded-md bg-warning/5 px-3 py-2 text-xs text-warning">
+      Not used: {unreadTimes.map((h) => `“${h}”`).join(', ')}. Each time is read from one column, so write its date and hour
+      in the same cell, like 2026-12-26 11:00. An hour alone gets this file&apos;s date, {shortDate(settings.date)},{' '}
+      {settings.date.slice(0, 4)}; a date alone gets the standard hour.
+    </p>
+  );
+
   const missingRequired = IMPORT_FIELDS.filter((f) => f.required && !(mapping ?? []).includes(f.key));
 
   /* --------------------------------------------------------------- review */
 
   const goToReview = () => {
     if (!sheet || !mapping || missingRequired.length) return;
-    const extracted = extractRows(sheet.grid, sheet.headerRow, mapping);
+    const extracted = extractRows(sheet.grid, sheet.headerRow, mapping, sheet.exact);
     const next: ReviewRow[] = extracted.map((row, key) => ({
       key,
       row,
+      times: resolveRowTimes(row.values, settings.date),
       // A pin fixed by hand wins over the lookup cache.
-      pin: manualPins.current.get(row.sourceRow) ?? cachedPin(geocodeQuery(row), pinCache.current),
+      pin: manualPins.current.get(row.sourceRow) ?? cachedPin(geocodeQuery(row)),
       removed: removedRows.current.has(row.sourceRow),
       outcome: null,
     }));
@@ -320,39 +358,61 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
     setStep('review');
   };
 
-  // Address lookups for every row still without an answer; all aborted on
-  // leaving Review or closing the window.
+  // Address lookups for every row still without an answer, for this window only:
+  // stopped on leaving Review or closing. Orders already created are looked up
+  // by pinBacklog, which shares these answers, so nothing is asked twice.
   useEffect(() => {
     if (step !== 'review') return;
-    const jobs = rows.filter((r) => r.pin === undefined).map((r) => ({ key: r.key, query: geocodeQuery(r.row) }));
+    const jobs = rows
+      .filter((r) => r.pin === undefined)
+      // A row with no city holds Create back until its address is found, so those go first.
+      .sort((a, b) => Number(Boolean(a.row.values.city)) - Number(Boolean(b.row.values.city)))
+      .map((r) => ({ key: r.key, query: geocodeQuery(r.row) }));
     if (!jobs.length) return;
     const controller = new AbortController();
-    void runPinLookups(jobs, controller.signal, pinCache.current, (key, pin) =>
-      // A pin fixed by hand meanwhile wins over a late lookup.
-      setRows((rs) => rs.map((r) => (r.key === key && r.pin === undefined ? { ...r, pin } : r))),
+    void runPinLookups(jobs, controller.signal, (key, answer) =>
+      setRows((rs) => rs.map((r) => (r.key === key ? withAnswer(r, answer) : r))),
     );
     return () => controller.abort();
     // Keyed on the run, not on `rows`: every answer updates `rows`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lookupRun, step]);
 
-  const statuses = useMemo(() => rowStatuses(rows), [rows]);
+  const statuses = useMemo(() => rowStatuses(rows, serviceLevels), [rows, serviceLevels]);
+  const levelNameOf = (row: ImportRow): string => {
+    const text = row.values.serviceLevel;
+    if (text !== undefined) return matchServiceLevel(text, serviceLevels)?.name ?? text;
+    return serviceLevels.find((s) => s.id === settings.serviceLevelId)?.name ?? '—';
+  };
   const counts = countStatuses(statuses);
   const toSend = sendableRows(rows, statuses);
   const hasSent = rows.some((r) => r.outcome !== null);
+  // Created orders count here too: their address may be looked up after Create.
+  const lookupsLeft = rows.filter((r) => r.pin === undefined).length;
+  // Found, shown on the row, but not on the server yet: a route planned now would leave the order out.
+  const waitingIds = useSyncExternalStore(watchPinBacklog, ordersWaiting);
+  const pinsToSave = rows.some((r) => r.outcome?.kind === 'created' && r.pin && waitingIds.has(r.outcome.id));
+  const lookupsFailed = rows.filter((r) => r.lookupFailed && !r.removed).length;
+  const noMatch =
+    counts.noPin + rows.filter((r) => r.outcome?.kind === 'created' && r.pin === null && !r.lookupFailed).length;
   const createdNos = rows
     .flatMap((r) => (r.outcome?.kind === 'created' ? [r.outcome.orderNo] : []))
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    .sort(byOrderNo);
   const unsent = rows.filter((r) => {
     const k = statuses.get(r.key)?.kind;
     return k === 'failed' || k === 'not-sent' || k === 'unknown';
   });
 
+  // Some rows never got their answer, or never left, next to orders that do exist. Only this window holds
+  // the keys that make a retry safe: the same file read again would create those orders a second time.
+  const unfinished =
+    counts.unknown > 0 || (createdNos.length > 0 && unsent.some((r) => statuses.get(r.key)?.kind === 'not-sent'));
+
   const sourceRowOf = (key: number) => rows.find((r) => r.key === key)?.row.sourceRow;
   const setPin = (key: number, pin: Pin) => {
     const src = sourceRowOf(key);
     if (src !== undefined) manualPins.current.set(src, pin);
-    setRows((rs) => rs.map((r) => (r.key === key ? { ...r, pin } : r)));
+    setRows((rs) => rs.map((r) => (r.key === key ? { ...r, pin, lookupFailed: false } : r)));
   };
   const setRemoved = (key: number, removed: boolean) => {
     const src = sourceRowOf(key);
@@ -362,37 +422,86 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
     }
     setRows((rs) => rs.map((r) => (r.key === key ? { ...r, removed } : r)));
   };
-  /** The operator's explicit choice — the only way a row that may already exist is sent again. */
-  const resend = (key: number) => setRows((rs) => markForResend(rs, key));
+  /** Every failed lookup again, those of orders already created included. */
+  const retryLookups = () => {
+    const next = rows.map((r) => (r.lookupFailed && !r.removed ? { ...r, pin: undefined, lookupFailed: false } : r));
+    setRows(next);
+    setLookupTotal(next.filter((r) => r.pin === undefined).length);
+    setLookupRun((n) => n + 1);
+    kickPinBacklog();
+  };
 
   /* ----------------------------------------------------------------- send */
 
-  const assignAll = async (ids: string[], driver: DriverDto): Promise<RunNote['assign']> => {
-    let assigned = 0;
+  const driver = drivers.find((d) => d.id === settings.driverId) ?? null;
+  /** Orders an earlier run created and could not give to the driver: every later run tries them again. */
+  const leftUnassigned = runNote?.assign?.left ?? [];
+
+  /** Who has each of these orders now, by order id. They are among the newest, so this rarely reads a second page. */
+  const driversOf = async (ids: string[]) => {
+    const wanted = new Set(ids);
+    const found = new Map<string, string | null>();
+    for (let page = 1, pages = 1; page <= pages && found.size < wanted.size; page++) {
+      const res = await api.listConsignments({ page, pageSize: LIST_PAGE, sort: 'createdAt', order: 'desc' });
+      for (const o of res.data as SummaryRow[]) if (wanted.has(o.id)) found.set(o.id, o.driver?.id ?? null);
+      pages = res.meta.totalPages;
+    }
+    return found;
+  };
+
+  /**
+   * `older`: those of `ids` that an earlier run made. Somebody may have given them out since, and to
+   * the server assigning an order that has a driver means taking it away from them.
+   */
+  const assignAll = async (
+    ids: string[],
+    older: string[],
+    to: DriverDto,
+    before: RunNote['assign'],
+  ): Promise<RunNote['assign']> => {
+    const done = new Set<string>();
+    const taken = new Set<string>();
     const problems = new Map<string, number>();
+    const withoutDriver = () => ids.filter((id) => !done.has(id) && !taken.has(id));
+    const result = (text: (assigned: number, left: number, others: string) => string) => {
+      const left = withoutDriver();
+      const assigned = (before?.assigned ?? 0) + done.size;
+      const elsewhere = (before?.elsewhere ?? 0) + taken.size;
+      const others = elsewhere ? `; ${elsewhere} given to another driver meanwhile` : '';
+      return { assigned, elsewhere, left, text: text(assigned, left.length, others) };
+    };
     try {
-      for (const part of chunk(ids, ASSIGN_CHUNK)) {
-        const res = await api.assignBulk(part, driver.id);
-        assigned += res.assigned.length;
+      if (older.length) {
+        const now = await driversOf(older);
+        for (const id of older) {
+          const driverId = now.get(id);
+          if (driverId) (driverId === to.id ? done : taken).add(id);
+        }
+      }
+      for (const part of chunk(withoutDriver(), ASSIGN_CHUNK)) {
+        const res = await api.assignBulk(part, to.id);
+        res.assigned.forEach((id) => done.add(id));
         for (const f of res.failed) problems.set(f.message, (problems.get(f.message) ?? 0) + 1);
       }
     } catch (e) {
-      const before = assigned ? `Assigned ${assigned} to ${driver.name}, then the rest failed` : `Could not assign to ${driver.name}`;
-      return { ok: false, text: `${before}: ${messageOf(e)}. Those orders were created unassigned.` };
+      const why = messageOf(e).replace(/\.$/, '');
+      return result((n, left, others) =>
+        n > 0
+          ? `Assigned ${n} to ${to.name}, then the rest failed: ${why}. ${left} left unassigned${others}.`
+          : `Could not assign to ${to.name}: ${why}. ${left} left unassigned${others}.`,
+      );
     }
-    if (!problems.size) return { ok: true, text: `Assigned ${assigned} to ${driver.name}` };
     const why = [...problems].map(([m, n]) => `${m} (${n})`).join('; ');
-    const notAssigned = ids.length - assigned;
-    return {
-      ok: false,
-      text: `Assigned ${assigned} to ${driver.name}; ${notAssigned} left unassigned — ${why}`,
-    };
+    return result(
+      (n, left, others) =>
+        `Assigned ${n} to ${to.name}${others}${left ? `; ${left} left unassigned${why && `: ${why}`}` : ''}`,
+    );
   };
 
   const send = async () => {
-    if (inFlight.current || !sheet || !mapping || !customer || !timeCheck.instants || !pickupPinned) return;
+    if (inFlight.current || !sheet || !mapping || !customer || !pickupPinned) return;
     const batchRows = sendableRows(rows, statuses);
-    if (!batchRows.length) return;
+    if (!batchRows.length && !leftUnassigned.length) return;
     inFlight.current = true;
     setSending(true);
 
@@ -416,12 +525,13 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
       clientId: customer.id,
       customerName: customer.name,
       pickup: { ...stored, name: stored.name ?? customer.name, phone: stored.phone ?? customer.phone ?? undefined },
-      ...timeCheck.instants,
       serviceLevelId: settings.serviceLevelId || null,
+      serviceLevels,
     };
-    const driver = drivers.find((d) => d.id === settings.driverId) ?? null;
 
     const createdIds: string[] = [];
+    /** Those of the orders to assign that may have been in the table for a while. */
+    const older = [...leftUnassigned];
     let stopped: string | null = null;
     const outcomes = new Map<number, Outcome>();
     const flush = () => {
@@ -430,29 +540,47 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
     };
 
     try {
-      const entries: Array<{ key: number; payload: CreateOrderPayload }> = [];
+      const entries: Array<{ key: number; row: ReviewRow; payload: CreateOrderPayload }> = [];
       for (const r of batchRows) {
         try {
-          entries.push({ key: r.key, payload: buildPayload(r.row, defaults, r.pin ?? null) });
+          // A row with a time problem is never sendable, so `instants` is there.
+          entries.push({ key: r.key, row: r, payload: buildPayload(r.row, defaults, r.pin ?? null, r.times.instants!) });
         } catch (e) {
           outcomes.set(r.key, { kind: 'failed', code: 'BUILD', message: messageOf(e, 'Could not read this row') });
         }
       }
 
+      // A row that got no answer earlier may already be an order: it stays
+      // "unknown" until the server says otherwise, never "not sent".
+      const notSent = (left: (typeof entries)[number], message: string) => {
+        if (left.row.outcome?.kind !== 'unknown') outcomes.set(left.key, { kind: 'not-sent', message });
+      };
+
       const batches = chunk(entries, SEND_CHUNK);
-      let done = 0;
+      setProgress(`0 of ${entries.length} created…`);
       for (let b = 0; b < batches.length; b++) {
         const batch = batches[b]!;
-        setProgress(`Creating ${done + batch.length} of ${entries.length}…`);
         try {
-          const res = await api.importConsignments(batch.map((e) => e.payload));
+          const res = await api.importConsignments(
+            batch.map((e) => e.payload),
+            batch.map((e) => `${importId.current}:${e.row.row.sourceRow}`),
+          );
+          const withoutPin: PinJob[] = [];
           // `index` is the row's position in THIS request.
           for (const c of res.created) {
             const e = batch[c.index];
             if (!e) continue;
             outcomes.set(e.key, { kind: 'created', id: c.id, orderNo: c.orderNo });
             createdIds.push(c.id);
+            const { pin, lookupFailed, outcome, row } = e.row;
+            if (outcome?.kind === 'unknown') older.push(c.id);
+            // Sent before its address was found. Or sent twice: the server then
+            // returns the order the first request saved, without a pin found since.
+            if (pin === undefined || lookupFailed || outcome?.kind === 'unknown') {
+              withoutPin.push({ id: c.id, query: geocodeQuery(row), ...(pin ? { pin } : {}) });
+            }
           }
+          queuePins(withoutPin);
           for (const f of res.failed) {
             const e = batch[f.index];
             if (e) outcomes.set(e.key, { kind: 'failed', code: f.code, message: f.message });
@@ -464,37 +592,38 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
         } catch (e) {
           // A 4xx refuses the whole request (nothing in it was created), so this
           // batch and the rest may simply be sent again. Anything else may have
-          // died after the server had already saved some of this batch: those
-          // rows wait for the operator's Resend. Later batches never left.
+          // died after the server had already saved this batch. Re-sending is
+          // safe either way: the row's key brings back the order it made.
           const refused = e instanceof ApiError && e.status >= 400 && e.status < 500;
           stopped = refused ? `The server refused this batch: ${messageOf(e)}` : CONNECTION_MESSAGE;
           if (refused) {
             const message = messageOf(e);
-            for (const left of batches.slice(b).flat()) outcomes.set(left.key, { kind: 'not-sent', message });
+            for (const left of batches.slice(b).flat()) notSent(left, message);
           } else {
             for (const sent of batch) outcomes.set(sent.key, { kind: 'unknown' });
-            for (const left of batches.slice(b + 1).flat()) {
-              outcomes.set(left.key, { kind: 'not-sent', message: 'Not sent — connection problem' });
-            }
+            for (const left of batches.slice(b + 1).flat()) notSent(left, 'Not sent — connection problem');
           }
           break;
         }
-        done += batch.length;
+        setProgress(`${createdIds.length} of ${entries.length} created…`);
         flush();
       }
       flush();
 
-      let assign: RunNote['assign'] = null;
-      if (driver && createdIds.length) {
-        setProgress(`Assigning ${createdIds.length} to ${driver.name}…`);
-        assign = await assignAll(createdIds, driver);
-      } else if (settings.driverId && !driver && createdIds.length) {
-        assign = { ok: false, text: 'The chosen driver is no longer on shift — the orders were created unassigned' };
+      let assign = runNote?.assign ?? null;
+      const toAssign = [...leftUnassigned, ...createdIds];
+      if (settings.driverId && toAssign.length) {
+        if (driver) {
+          setProgress(`Assigning ${toAssign.length} to ${driver.name}…`);
+          assign = await assignAll(toAssign, older, driver, assign);
+        } else {
+          const text = `The chosen driver is no longer on shift — ${toAssign.length} left unassigned`;
+          assign = { assigned: assign?.assigned ?? 0, elsewhere: assign?.elsewhere ?? 0, left: toAssign, text };
+        }
       }
-      // A retry keeps what earlier runs said about assigning; the stop note is this run's own.
-      setRunNote((prev) => ({ stopped, assign: mergeAssign(prev?.assign ?? null, assign) }));
+      setRunNote({ stopped, assign });
     } finally {
-      if (createdIds.length) {
+      if (createdIds.length || leftUnassigned.length) {
         // The orders table and the map pins (['consignments', 'map']) both sit
         // under CONSIGNMENTS_KEY; drivers carry live load counts.
         void qc.invalidateQueries({ queryKey: CONSIGNMENTS_KEY });
@@ -510,6 +639,10 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
 
   const requestClose = () => {
     if (!sending) onClose();
+  };
+  /** Escape, a click outside or the ✕: too easy to do by accident while a retry is still needed. */
+  const dismiss = () => {
+    if (!unfinished) requestClose();
   };
 
   const title = (
@@ -586,8 +719,13 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
       </div>
     );
   } else {
-    const lookupsRunning = counts.looking > 0;
-    const lookupProgress = `Finding addresses ${Math.max(0, lookupTotal - counts.looking)} / ${lookupTotal}…`;
+    const one = counts.needCity === 1;
+    const waiting =
+      counts.needCity > 0
+        ? `Waiting for ${counts.needCity} ${one ? 'address' : 'addresses'}: the file gives no city for ${one ? 'it' : 'them'}`
+        : null;
+    const note =
+      progress ?? waiting ?? (unfinished ? 'Not finished: press Retry failed, or Done to leave the rest' : null);
     footer = (
       <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap">
         {!hasSent ? (
@@ -599,25 +737,29 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
             Done
           </Button>
         )}
-        {(progress || lookupsRunning) && (
+        {note && (
           <span className="min-w-0 text-xs text-muted-foreground max-lg:order-first max-lg:basis-full">
-            {progress ?? lookupProgress}
+            {note}
           </span>
         )}
         <div className="ml-auto flex items-center gap-2">
-          {(!hasSent || toSend.length > 0) && (
+          {(!hasSent || toSend.length > 0 || (driver !== null && leftUnassigned.length > 0)) && (
             <Button
               variant="primary"
               size="sm"
               className="max-md:h-9"
-              disabled={toSend.length === 0 || lookupsRunning || sending}
+              disabled={(toSend.length === 0 && leftUnassigned.length === 0) || waiting !== null || sending}
               onClick={() => void send()}
               leadingIcon={<CheckIcon />}
             >
               {sending
-                ? 'Creating…'
+                ? toSend.length > 0
+                  ? 'Creating…'
+                  : 'Assigning…'
                 : hasSent
-                  ? `Retry failed (${toSend.length})`
+                  ? toSend.length > 0
+                    ? `Retry failed (${toSend.length})`
+                    : `Retry assigning (${leftUnassigned.length})`
                   : `Create ${toSend.length} ${toSend.length === 1 ? 'order' : 'orders'}`}
             </Button>
           )}
@@ -627,7 +769,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Modal open onClose={requestClose} width={1000} title={title} footer={footer}>
+    <Modal open onClose={dismiss} width={step === 'review' ? 1200 : 1000} title={title} footer={footer}>
       {step === 'upload' && (
         <UploadStep
           sheet={sheet}
@@ -639,14 +781,16 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
           settings={settings}
           onSettings={patchSettings}
           onCustomer={(c) => applyCustomer(c)}
-          timeErrors={timeCheck.errors}
           serviceLevelOptions={serviceLevelOptions}
           driverOptions={driverOptions}
         />
       )}
 
       {step === 'match' && sheet && mapping && (
-        <MatchStep grid={sheet.grid} headerRow={sheet.headerRow} mapping={mapping} onChange={setColumn} />
+        <div className="flex flex-col gap-3">
+          {timesNote}
+          <MatchStep grid={sheet.grid} headerRow={sheet.headerRow} mapping={mapping} onChange={setColumn} />
+        </div>
       )}
 
       {step === 'review' && (
@@ -658,23 +802,39 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
           ) : (
             <>
               <div className="flex flex-col gap-0.5">
-                <p className="text-sm text-foreground">
-                  {counts.ready} ready · {counts.noPin} no pin · {counts.errors}{' '}
-                  {counts.errors === 1 ? 'error' : 'errors'}
-                  {counts.looking > 0 && (
-                    <span className="text-muted-foreground">
-                      {' '}
-                      · Finding addresses {Math.max(0, lookupTotal - counts.looking)} / {lookupTotal}…
-                    </span>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <p className="text-sm text-foreground">
+                    {counts.ready} ready · {noMatch} no match · {lookupsFailed} lookup failed · {counts.errors}{' '}
+                    {counts.errors === 1 ? 'error' : 'errors'}
+                    {lookupsLeft > 0 && (
+                      <span className="text-muted-foreground">
+                        {' '}
+                        · Finding addresses {Math.max(0, lookupTotal - lookupsLeft)} / {lookupTotal}…
+                      </span>
+                    )}
+                    {counts.removed > 0 && <span className="text-muted-foreground"> · {counts.removed} removed</span>}
+                  </p>
+                  {lookupsFailed > 0 && (
+                    <Button variant="utility" size="sm" disabled={sending} onClick={retryLookups}>
+                      Retry lookups ({lookupsFailed})
+                    </Button>
                   )}
-                  {counts.removed > 0 && <span className="text-muted-foreground"> · {counts.removed} removed</span>}
-                </p>
-                {counts.noPin > 0 && (
+                </div>
+                {(lookupsLeft > 0 || pinsToSave) && (
                   <p className="text-[11px] text-muted-foreground">
-                    “No pin” orders are still created — pin them later by editing the order, or use Fix pin now.
+                    {hasSent
+                      ? 'You can close this window: orders already created get their pin as it is found. Wait for them before planning a route.'
+                      : 'You can create the orders now: pins found later are added to them.'}
+                  </p>
+                )}
+                {noMatch + lookupsFailed > 0 && (
+                  <p className="text-[11px] text-muted-foreground">
+                    Orders without a pin are still created — pin them later by editing the order, or use Fix pin now.
                   </p>
                 )}
               </div>
+
+              {timesNote}
 
               {hasSent && (
                 <ResultBanner
@@ -682,6 +842,15 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
                   failed={unsent.map((r) => {
                     const s = statuses.get(r.key);
                     return { sourceRow: r.row.sourceRow, message: s && 'message' in s ? s.message : '' };
+                  })}
+                  neverSent={rows.flatMap((r) => {
+                    const s = statuses.get(r.key);
+                    const { sourceRow } = r.row;
+                    if (s?.kind === 'error') return [{ sourceRow, message: s.messages.join('. ') }];
+                    // Put right or brought back after Create. During a run these are the rows still to come.
+                    return !sending && r.outcome === null && s?.kind !== 'removed'
+                      ? [{ sourceRow, message: 'Not sent yet. Press Retry failed' }]
+                      : [];
                   })}
                   unconfirmed={counts.unknown}
                   note={runNote}
@@ -691,10 +860,10 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
               <ReviewStep
                 rows={rows}
                 statuses={statuses}
+                levelNameOf={levelNameOf}
                 busy={sending}
                 onPin={setPin}
                 onRemove={setRemoved}
-                onResend={resend}
               />
             </>
           )}
@@ -709,26 +878,31 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
 function ResultBanner({
   created,
   failed,
+  neverSent,
   unconfirmed,
   note,
 }: {
   created: string[];
-  /** Every row not created, `unconfirmed` (may exist) included. */
+  /** Every row that was sent and not created, `unconfirmed` (may exist) included. */
   failed: Array<{ sourceRow: number; message: string }>;
+  /** The other rows that are no order yet: somebody has to do something about these. */
+  neverSent: Array<{ sourceRow: number; message: string }>;
   unconfirmed: number;
   note: RunNote | null;
 }) {
   const SHOWN = 6;
+  const missing = [...neverSent, ...failed];
   return (
     <div
       className={cn(
         'flex flex-col gap-1.5 rounded-lg border px-3 py-2.5 text-sm',
-        failed.length || note?.stopped ? 'border-danger/40 bg-danger/5' : 'border-border bg-muted/40',
+        missing.length || note?.stopped ? 'border-danger/40 bg-danger/5' : 'border-border bg-muted/40',
       )}
     >
       <p className="font-medium text-foreground">
         {created.length} created · {failed.length - unconfirmed} failed
         {unconfirmed > 0 && ` · ${unconfirmed} unconfirmed`}
+        {neverSent.length > 0 && ` · ${neverSent.length} not imported`}
       </p>
       {created.length > 0 && (
         <p className="text-xs text-muted-foreground">
@@ -737,17 +911,17 @@ function ResultBanner({
       )}
       {note?.stopped && <p className="text-xs text-danger">{note.stopped}</p>}
       {note?.assign && (
-        <p className={cn('text-xs', note.assign.ok ? 'text-foreground' : 'text-danger')}>{note.assign.text}</p>
+        <p className={cn('text-xs', note.assign.left.length ? 'text-danger' : 'text-foreground')}>{note.assign.text}</p>
       )}
-      {failed.length > 0 && (
+      {missing.length > 0 && (
         <ul className="flex flex-col gap-0.5 text-xs text-danger">
-          {failed.slice(0, SHOWN).map((f) => (
+          {missing.slice(0, SHOWN).map((f) => (
             <li key={f.sourceRow}>
               Row {f.sourceRow}: {f.message}
             </li>
           ))}
-          {failed.length > SHOWN && (
-            <li className="text-muted-foreground">…and {failed.length - SHOWN} more in the table below</li>
+          {missing.length > SHOWN && (
+            <li className="text-muted-foreground">…and {missing.length - SHOWN} more in the table below</li>
           )}
         </ul>
       )}

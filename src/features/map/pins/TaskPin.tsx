@@ -23,9 +23,14 @@ interface TaskPinProps {
   selected: boolean;
   inSelection: boolean;
   count: number;
+  /** Faded: it belongs to a route that is not the one on screen. */
+  dimmed: boolean;
   /** `additive` is true when ctrl (or ⌘) was held. */
   onSelect: (taskId: string, taskIds: string, additive: boolean) => void;
 }
+
+/** Clearly behind the open route, and still readable enough to click. */
+const DIMMED_OPACITY = 0.35;
 
 /**
  * One marker.
@@ -45,6 +50,7 @@ function TaskPinImpl({
   selected,
   inSelection,
   count,
+  dimmed,
   onSelect,
 }: TaskPinProps) {
   const icon = useMemo(
@@ -67,7 +73,15 @@ function TaskPinImpl({
     [onSelect, taskId, taskIds],
   );
 
-  return <Marker position={[lat, lng]} icon={icon} eventHandlers={handlers} />;
+  return (
+    <Marker
+      position={[lat, lng]}
+      icon={icon}
+      // On the marker, not in the icon: a new icon rebuilds the DOM element.
+      opacity={dimmed ? DIMMED_OPACITY : 1}
+      eventHandlers={handlers}
+    />
+  );
 }
 
 export const TaskPin = memo(TaskPinImpl);

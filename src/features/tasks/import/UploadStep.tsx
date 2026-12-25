@@ -12,12 +12,10 @@ import type { PickedCustomer } from '@/features/quotes/components/CustomerPicker
 import { AddressField } from '../components/AddressAutocomplete';
 import type { AddressValue } from '../components/AddressAutocomplete';
 import { ACCEPTED_FILE_TYPES } from './readWorkbook';
-import type { Grid } from './parseSheet';
-import type { ImportTimes } from './importTimes';
+import type { SheetCells } from './parseSheet';
 
-export interface SheetInfo {
+export interface SheetInfo extends SheetCells {
   fileName: string;
-  grid: Grid;
   headerRow: number;
   /** Non-blank rows under the header. */
   dataRows: number;
@@ -30,7 +28,9 @@ export interface FileSettings {
   contactName: string;
   /** Blank → the customer's phone, when known. */
   contactPhone: string;
-  times: ImportTimes;
+  /** "YYYY-MM-DD" on the business calendar, for every time in the file that carries no date. */
+  date: string;
+  /** For rows whose own service level is empty. */
   serviceLevelId: string;
   driverId: string;
 }
@@ -45,7 +45,6 @@ interface Props {
   settings: FileSettings;
   onSettings: (patch: Partial<FileSettings>) => void;
   onCustomer: (c: PickedCustomer) => void;
-  timeErrors: string[];
   serviceLevelOptions: SelectOption[];
   driverOptions: SelectOption[];
 }
@@ -60,14 +59,12 @@ export function UploadStep({
   settings,
   onSettings,
   onCustomer,
-  timeErrors,
   serviceLevelOptions,
   driverOptions,
 }: Props) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
-  const { customer, times } = settings;
-  const setTimes = (patch: Partial<ImportTimes>) => onSettings({ times: { ...times, ...patch } });
+  const { customer } = settings;
 
   return (
     <div className="flex flex-col gap-4">
@@ -102,7 +99,7 @@ export function UploadStep({
         ) : (
           <span className="flex flex-col items-center gap-0.5">
             <span className="text-sm text-foreground">Drop an Excel or CSV file here</span>
-            <span className="text-xs text-muted-foreground">One order per row, up to 200 per file</span>
+            <span className="text-xs text-muted-foreground">One order per row, up to 1,000 per file</span>
           </span>
         )}
         <div className="flex flex-wrap items-center justify-center gap-3">
@@ -175,34 +172,15 @@ export function UploadStep({
         </div>
 
         <div className="flex min-w-0 flex-col gap-3">
-          <Field label="Date" required>
-            <Input type="date" value={times.date} onChange={(e) => setTimes({ date: e.target.value })} />
+          <Field
+            label="Date"
+            required
+            hint="Pickup and delivery times come from the file. Rows without any get pickup from 9:00 AM, deliver before 9:00 PM on this date."
+          >
+            <Input type="date" value={settings.date} onChange={(e) => onSettings({ date: e.target.value })} />
           </Field>
-          <Field label="Pickup window" required>
-            <TimeRange
-              from={times.pickupFrom}
-              to={times.pickupTo}
-              onFrom={(pickupFrom) => setTimes({ pickupFrom })}
-              onTo={(pickupTo) => setTimes({ pickupTo })}
-            />
-          </Field>
-          <Field label="Delivery window" required>
-            <TimeRange
-              from={times.deliverFrom}
-              to={times.deliverTo}
-              onFrom={(deliverFrom) => setTimes({ deliverFrom })}
-              onTo={(deliverTo) => setTimes({ deliverTo })}
-            />
-          </Field>
-          {timeErrors.length > 0 && (
-            <ul className="flex flex-col gap-0.5 text-xs text-danger">
-              {timeErrors.map((m) => (
-                <li key={m}>{m}</li>
-              ))}
-            </ul>
-          )}
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            <Field label="Service level">
+            <Field label="Service level" hint="Used where the file gives none">
               <Select
                 options={serviceLevelOptions}
                 value={settings.serviceLevelId}
@@ -251,26 +229,6 @@ function Field({
       </span>
       {children}
       {hint && <span className="text-[11px] text-muted-foreground">{hint}</span>}
-    </div>
-  );
-}
-
-function TimeRange({
-  from,
-  to,
-  onFrom,
-  onTo,
-}: {
-  from: string;
-  to: string;
-  onFrom: (v: string) => void;
-  onTo: (v: string) => void;
-}) {
-  return (
-    <div className="flex items-center gap-2">
-      <Input type="time" value={from} aria-label="From" onChange={(e) => onFrom(e.target.value)} />
-      <span className="text-xs text-muted-foreground">to</span>
-      <Input type="time" value={to} aria-label="To" onChange={(e) => onTo(e.target.value)} />
     </div>
   );
 }

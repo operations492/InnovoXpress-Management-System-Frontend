@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, cleanup } from '@testing-library/react';
+import { render, screen, waitFor, within, cleanup } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { PodPanel } from '../components/PodPanel';
+import { setBusinessTimeZone } from '@/domain/businessTime';
 
 /**
  * Covers the two things that would be silently wrong otherwise: the empty state
@@ -21,7 +22,27 @@ const LEG = (leg: 'PICKUP' | 'DELIVERY') => ({
   expiresInSeconds: 300,
 });
 
-function mount(proof: unknown[]) {
+/** A proof kept as history after dispatch changed the order. No `replacedAt`, no `batch`. */
+const EARLIER = (id: string, leg: 'PICKUP' | 'DELIVERY', over: Record<string, unknown> = {}) => ({
+  id,
+  leg,
+  capturedAt: '2026-08-15T12:01:05.449Z',
+  signedByName: 'Bilal Khan',
+  itemCount: 2,
+  capturedByDriver: { id: 'd2', name: 'Omar Sheikh' },
+  photo: { mime: 'image/jpeg', bytes: 2_048, url: `https://x.supabase.co/${id}/photo.jpg?token=a` },
+  signature: { mime: 'image/png', bytes: 1_024, url: `https://x.supabase.co/${id}/sig.png?token=b` },
+  gps: null,
+  scanCode: null,
+  scanMethod: null,
+  supersededAt: '2026-08-15T15:30:00.000Z',
+  supersededReason: 'Delivered to the wrong door',
+  expiresInSeconds: 300,
+  ...over,
+});
+
+/** `earlier` is left out unless given, as an older server (or a driver's answer) leaves it out. */
+function mount(proof: unknown[], earlier?: unknown[]) {
   vi.stubGlobal(
     'fetch',
     vi.fn((input: RequestInfo | URL) => {
@@ -34,7 +55,7 @@ function mount(proof: unknown[]) {
         );
       }
       if (url.includes('/pod')) {
-        return Promise.resolve(new Response(JSON.stringify({ proof })));
+        return Promise.resolve(new Response(JSON.stringify(earlier ? { proof, earlier } : { proof })));
       }
       // The blob fetch behind a download.
       return Promise.resolve(new Response(new Blob(['binary'], { type: 'image/jpeg' })));
@@ -161,5 +182,116 @@ describe('PodPanel', () => {
     });
 
     HTMLAnchorElement.prototype.click = realClick;
+  });
+});
+
+describe('PodPanel — Earlier proofs', () => {
+  const section = () => screen.findByRole('region', { name: /^Earlier proofs/ });
+
+  it('shows no such section when there is no history', async () => {
+    mount([LEG('PICKUP')], []);
+    await screen.findByText('Pickup');
+    expect(screen.queryByText(/Earlier proofs/)).toBeNull();
+    cleanup();
+
+    mount([LEG('PICKUP')]);
+    await screen.findByText('Pickup');
+    expect(screen.queryByText(/Earlier proofs/)).toBeNull();
+  });
+
+  it('keeps the plain empty state when there is neither a current nor an earlier proof', async () => {
+    mount([], []);
+    expect(await screen.findByText('No proof captured yet')).toBeTruthy();
+    // Dispatch can mark an order Delivered, so the text must not promise a proof behind it.
+    expect(screen.getByText(/marked Picked.up or Delivered by\s+hand has none/)).toBeTruthy();
+    expect(screen.queryByText(/Earlier proofs/)).toBeNull();
+  });
+
+  it('shows the driver, the time, the files and the reason, apart from the current proof', async () => {
+    mount([LEG('PICKUP')], [EARLIER('e1', 'DELIVERY')]);
+    const earlier = await section();
+
+    expect(within(earlier).getByText('Earlier proofs (1)')).toBeTruthy();
+    expect(within(earlier).getByText('Delivery')).toBeTruthy();
+    expect(within(earlier).getByText('Omar Sheikh')).toBeTruthy();
+    expect(within(earlier).getByText('Signed by Bilal Khan')).toBeTruthy();
+    expect(within(earlier).getByText('2 pieces')).toBeTruthy();
+    expect(within(earlier).getByText('Delivered to the wrong door')).toBeTruthy();
+    expect(within(earlier).getByText(/^In history since /)).toBeTruthy();
+    expect(within(earlier).getByRole('img', { name: 'Photo' }).getAttribute('src')).toContain('/e1/photo.jpg');
+    expect(within(earlier).getByRole('img', { name: 'Signature' }).getAttribute('src')).toContain('/e1/sig.png');
+
+    // The current proof stays outside the section, and carries no history line.
+    expect(within(earlier).queryByText('Pickup')).toBeNull();
+    expect(within(earlier).queryByText('Ahsan Iqbal')).toBeNull();
+    expect(screen.getByText('Ahsan Iqbal')).toBeTruthy();
+    expect(screen.getAllByText(/In history since/)).toHaveLength(1);
+    expect(screen.queryByText('No current proof')).toBeNull();
+  });
+
+  it('still shows them when the order has no current proof', async () => {
+    mount([], [EARLIER('e1', 'DELIVERY')]);
+    const earlier = await section();
+    expect(within(earlier).getByText('Delivered to the wrong door')).toBeTruthy();
+    expect(screen.getByText('No current proof')).toBeTruthy();
+    expect(screen.queryByText('No proof captured yet')).toBeNull();
+    expect(screen.getByText(/cannot be edited or removed/i)).toBeTruthy();
+  });
+
+  it('lists several earlier proofs of the same stop, in the order the server sent them', async () => {
+    const warn = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mount(
+      [LEG('DELIVERY')],
+      [
+        EARLIER('e2', 'DELIVERY', { supersededReason: 'Second attempt refused' }),
+        EARLIER('e1', 'DELIVERY', { supersededReason: 'First attempt, wrong door' }),
+      ],
+    );
+    const earlier = await section();
+    const reasons = within(earlier).getAllByText(/attempt/).map((n) => n.textContent);
+    expect(reasons).toEqual(['Second attempt refused', 'First attempt, wrong door']);
+    expect(within(earlier).getAllByRole('button', { name: /Download/i })).toHaveLength(4);
+    // One stop twice must not collide on the React key.
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('same key'))).toBe(false);
+    warn.mockRestore();
+  });
+
+  it('says so when no reason was recorded, or the driver is gone', async () => {
+    mount([], [EARLIER('e1', 'PICKUP', { supersededReason: null, capturedByDriver: null, signedByName: null })]);
+    const earlier = await section();
+    expect(within(earlier).getByText('no reason recorded')).toBeTruthy();
+    expect(within(earlier).queryByText(/Signed by/)).toBeNull();
+  });
+
+  it('offers no way to delete, restore or replace one', async () => {
+    mount([], [EARLIER('e1', 'DELIVERY')]);
+    const earlier = await section();
+    const names = within(earlier).getAllByRole('button').map((b) => b.textContent);
+    expect(names).toEqual(['Download', 'Download']);
+  });
+
+  it('names its downloads apart from the current proof of the same stop', async () => {
+    const user = userEvent.setup();
+    setBusinessTimeZone('America/Toronto');
+    mount([LEG('DELIVERY')], [EARLIER('e1', 'DELIVERY')]);
+    const earlier = await section();
+
+    const clicked: string[] = [];
+    const realClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function patched(this: HTMLAnchorElement) {
+      clicked.push(this.download);
+    };
+    try {
+      await user.click(screen.getAllByRole('button', { name: /Download/i })[0]);
+      await waitFor(() => expect(clicked).toHaveLength(1));
+      await user.click(within(earlier).getAllByRole('button', { name: /Download/i })[0]);
+      await waitFor(() => expect(clicked).toHaveLength(2));
+    } finally {
+      HTMLAnchorElement.prototype.click = realClick;
+    }
+    expect(clicked).toEqual([
+      'TCS-20260815-0003-delivery-photo.jpg',
+      'TCS-20260815-0003-delivery-earlier-2026-08-15-801AM-photo.jpg',
+    ]);
   });
 });

@@ -1,6 +1,8 @@
 import { Avatar, Checkbox, Icon, IconButton } from '@/ui';
 import type { MapPinDto } from '@/lib/api';
 import { formatInZone } from '@/domain/businessTime';
+import { mainNumber } from '@/domain/format';
+import { canAssignDriver, type TaskStatus } from '@/domain/status';
 import { endAddress, type PlotEnd } from '../state/mapView';
 
 interface TaskRowProps {
@@ -22,8 +24,6 @@ interface TaskRowProps {
   onEdit: (taskId: string) => void;
   /** The Assigned and Completed tabs show who is carrying it. */
   showDriver: boolean;
-  /** Hidden once a run has started — the API refuses the edit with a 409. */
-  editable: boolean;
 }
 
 function timeLabel(pin: MapPinDto): string {
@@ -60,7 +60,6 @@ export function TaskRow({
   onAssign,
   onEdit,
   showDriver,
-  editable,
 }: TaskRowProps) {
   const unplottable = pin.lat === null;
   const at = endAddress(pin, plotEnd);
@@ -115,26 +114,26 @@ export function TaskRow({
 
       {/* Quick actions, revealed on hover or keyboard focus. */}
       <span className="absolute right-2 hidden gap-1 group-hover/row:flex group-focus-within/row:flex">
-        {pin.driver === null ? (
+        {/* Failed orders are restarted, not assigned, so one with no driver gets
+            Edit. Assigning a Cancelled one leads to Reinstate & assign. */}
+        {pin.driver === null && canAssignDriver(pin.status as TaskStatus) ? (
           <IconButton
             size="sm"
             title="Assign driver"
-            aria-label={`Assign driver to ${pin.orderNo}`}
+            aria-label={`Assign driver to ${mainNumber(pin)}`}
             onClick={() => onAssign(pin.id)}
           >
             <Icon name="truck" size={14} />
           </IconButton>
         ) : (
-          editable && (
-            <IconButton
-              size="sm"
-              title="Edit task"
-              aria-label={`Edit ${pin.orderNo}`}
-              onClick={() => onEdit(pin.id)}
-            >
-              <Icon name="pencil" size={14} />
-            </IconButton>
-          )
+          <IconButton
+            size="sm"
+            title="Edit task"
+            aria-label={`Edit ${mainNumber(pin)}`}
+            onClick={() => onEdit(pin.id)}
+          >
+            <Icon name="pencil" size={14} />
+          </IconButton>
         )}
       </span>
     </div>

@@ -253,9 +253,9 @@ export function UsersPage() {
   );
 
   /**
-   * Courtesy only. The real protection is the backend refusing every
-   * /api/users call from a non-admin — this page ships in a public bundle and
-   * anyone can navigate to it.
+   * Courtesy only. The real protection is the backend refusing every call this
+   * page makes from a non-admin — it ships in a public bundle and anyone can
+   * navigate to it.
    *
    * Placed AFTER every hook: an early return above them would make an admin and
    * a non-admin render different numbers of hooks, and React would throw the
