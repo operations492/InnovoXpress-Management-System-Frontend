@@ -10,6 +10,7 @@ import { useToast } from '@/components/Toast';
 import { cn } from '@/lib/utils';
 import { PHONE_QUERY, useMediaQuery } from '@/lib/useMediaQuery';
 import { TASK_TABS, TAB_LABELS, TAB_STATUSES, canAssignDriver, statusLabel } from '@/domain/status';
+import { boardLabel } from '@/domain/orderBoard';
 import type { OverrideResultDto, RouteDto } from '@/lib/api';
 import type { TaskFormValues } from '@/domain/schemas';
 import type { Task, TaskItem } from '@/domain/types';
@@ -60,10 +61,22 @@ function asLoadedNow(tasks: Task[] | null | undefined, allTasks: Task[]): Task[]
   return tasks.map((t) => loaded.get(t.id) ?? t);
 }
 
+/**
+ * A list opened from the dashboard is another list: with a key of its own the page starts
+ * afresh, so ticked orders, column filters and page counts never carry over.
+ */
 export function TasksPage() {
+  const { board } = useTaskFilters();
+  const list = board ? [board.board, board.clientId, board.driverId, board.status].join('|') : 'all';
+  return <Consignments key={list} />;
+}
+
+function Consignments() {
   const { flash } = useToast();
   const {
     filters,
+    board,
+    clearBoard,
     setTab,
     setTableQ,
     setDatePreset,
@@ -75,7 +88,7 @@ export function TasksPage() {
     clearChecklists,
     setSort,
   } = useTaskFilters();
-  const list = useTasks(filters);
+  const list = useTasks(filters, board);
   const { allTasks, rows: loadedRows, totals: loadedTotals } = list;
   // Ops Log filter: local and client-side, over whatever the tab and filters
   // loaded — every list row already carries its Ops Log summary.
@@ -196,6 +209,14 @@ export function TasksPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filters.tab]);
 
+  // An order that left the board can no longer be seen, so no bulk action may reach it.
+  useEffect(() => {
+    if (!board || selection.selected.length === 0) return;
+    const here = new Set(allTasks.map((t) => t.id));
+    const still = selection.selected.filter((id) => here.has(id));
+    if (still.length < selection.selected.length) selection.set(still);
+  }, [board, allTasks, selection]);
+
   const needSelection = useCallback(() => flash('Select one or more tasks first'), [flash]);
 
   /* ---------------------------------------------------------- Change status */
@@ -225,7 +246,13 @@ export function TasksPage() {
 
   // The orders as the list has them now. One that left the list meanwhile, or was
   // opened from the card without ever being in it, stays as it was when opened.
-  const statusTasks = useMemo(() => asLoadedNow(statusFor?.tasks, allTasks), [statusFor, allTasks]);
+  // On a board one order leaves the list as soon as it is delivered, so it is then read by itself.
+  const statusId = board && statusFor && !statusFor.bulk ? statusFor.tasks[0].id : null;
+  const statusLeft = useTask(byId(statusId) ? null : statusId);
+  const statusTasks = useMemo(
+    () => (statusLeft ? [statusLeft] : asLoadedNow(statusFor?.tasks, allTasks)),
+    [statusLeft, statusFor, allTasks],
+  );
 
   // The orders that failed stay selected, so they can be tried again.
   const onStatusDone = (result: OverrideResultDto) => {
@@ -317,7 +344,9 @@ export function TasksPage() {
   const { assigning } = useTasksStore();
 
   /* ----------------------------------------------------------------- Assign */
-  const assignTask = byId(assignTaskId);
+  // An order a colleague has just assigned leaves the board, and the window has to notice.
+  const assignLeft = useTask(board && assignOpen && !byId(assignTaskId) ? assignTaskId : null);
+  const assignTask = byId(assignTaskId) ?? assignLeft;
   const assignCount = assignTaskId ? 1 : selection.selected.length;
   // Tasks carry the driver's NAME for display; the popover selects by id, so
   // resolve it through the roster.
@@ -332,7 +361,8 @@ export function TasksPage() {
       : null;
   const doAssign = (driverId: string) => {
     const ids = assignTaskId ? [assignTaskId] : selection.selected;
-    actions.assign(ids, driverId);
+    if (ids.length) actions.assign(ids, driverId);
+    else needSelection();
     setAssignOpen(false);
     if (!assignTaskId) selection.clear();
   };
@@ -349,8 +379,9 @@ export function TasksPage() {
   const onCreate = async (values: TaskFormValues, items: TaskItem[]) => {
     // On failure the card stays open with the operator's input intact.
     const task = await actions.create(values, items);
-    // Completed, Failed and Cancelled cannot show it, so on to where it is.
-    if (task && !TAB_STATUSES[filters.tab].includes(task.status)) setTab('active');
+    // Completed, Failed and Cancelled cannot show it, so on to where it is. Not from a board:
+    // leaving one restarts the page, and this window can still have a quote to save.
+    if (task && !board && !TAB_STATUSES[filters.tab].includes(task.status)) setTab('active');
     return task;
   };
 
@@ -362,6 +393,19 @@ export function TasksPage() {
   // Search has filters of its own.
   const controls = filters.tab !== 'search' && (
     <>
+      {board && (
+        <span className="inline-flex h-[34px] max-w-full items-center gap-1 rounded-[6px] border border-primary pr-1 pl-3 text-sm font-medium text-primary">
+          <span className="truncate">{boardLabel(board)}</span>
+          <button
+            type="button"
+            aria-label={`Remove filter ${boardLabel(board)}`}
+            className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-[4px] outline-none hover:bg-primary/10 focus-visible:ring-2 focus-visible:ring-ring/50"
+            onClick={clearBoard}
+          >
+            <Icon name="x" size={14} />
+          </button>
+        </span>
+      )}
       <DateFilterMenu
         dateFilter={filters.dateFilter}
         dateFrom={filters.dateFrom}
@@ -493,20 +537,31 @@ export function TasksPage() {
                 phone ? 'p-2 sm:p-4' : '-mr-[15px] pb-2 [scrollbar-gutter:stable]',
               )}
             >
-              <TaskTable
-                phone={phone}
-                rows={pageRows}
-                visibleKeys={columns.visibleKeys}
-                selected={selection.selected}
-                onToggleRow={selection.toggle}
-                onToggleAll={onToggleAll}
-                allChecked={allChecked}
-                emptyText={list.loading ? 'Loading…' : 'No tasks found'}
-                handlers={handlers}
-                filterRows={loadedRows}
-                columnFilters={columnFilters}
-                onColumnFilter={onColumnFilter}
-              />
+              {board && list.failed ? (
+                <div className="flex flex-col items-center gap-3 py-10">
+                  <p role="alert" className="text-sm text-muted-foreground">
+                    Could not load these orders
+                  </p>
+                  <Button variant="utility" size="sm" onClick={list.retry}>
+                    Try again
+                  </Button>
+                </div>
+              ) : (
+                <TaskTable
+                  phone={phone}
+                  rows={pageRows}
+                  visibleKeys={columns.visibleKeys}
+                  selected={selection.selected}
+                  onToggleRow={selection.toggle}
+                  onToggleAll={onToggleAll}
+                  allChecked={allChecked}
+                  emptyText={list.loading ? 'Loading…' : 'No tasks found'}
+                  handlers={handlers}
+                  filterRows={loadedRows}
+                  columnFilters={columnFilters}
+                  onColumnFilter={onColumnFilter}
+                />
+              )}
               <TablePager
                 page={shownPage}
                 pageCount={pageCount}

@@ -515,6 +515,103 @@ export interface DriverLatestDto {
   recordedAt: string;
 }
 
+/* ------------------------------------------------------------- dashboard */
+
+/** One customer's day. Overdue + today + later are open orders; `delivered` is today's. */
+export interface DashboardCustomer {
+  id: string;
+  name: string;
+  overdue: number;
+  today: number;
+  later: number;
+  delivered: number;
+}
+
+/** An order named on a card. `clientReference` is the External ID, for `mainNumber`. */
+interface DashboardOrder {
+  id: string;
+  orderNo: string;
+  clientReference: string | null;
+  receiverName: string;
+  city: string;
+}
+
+export interface DashboardFailed extends DashboardOrder {
+  line1: string;
+  /** When it was last set to Failed. */
+  at: string;
+}
+
+export interface DashboardDelivery extends DashboardOrder {
+  driverId: string;
+  driver: string;
+  at: string;
+}
+
+export interface DashboardUnassignedCustomer {
+  id: string;
+  name: string;
+  orders: number;
+  qty: number;
+  weightLb: number;
+  cubic: number;
+}
+
+export interface DashboardUnassignedOrder extends DashboardOrder {
+  clientId: string;
+  deliverBefore: string;
+  senderName: string;
+  senderCity: string;
+  qty: number;
+  weightLb: number;
+  cubic: number;
+  instructions: string | null;
+  /** Additional services by name, comma separated; null when there are none. */
+  services: string | null;
+}
+
+export interface DashboardPosition extends DriverLatestDto {
+  mapColorIndex: number | null;
+}
+
+/** Everything the dashboard's cards show, all read at one moment — GET /api/dashboard. */
+export interface DashboardDto {
+  /** The business day "today" stands for, YYYY-MM-DD. */
+  day: string;
+  /** Open orders by status; a status nobody is in is left out. */
+  byStatus: Record<string, number>;
+  /** Logged and not touched since: the New tab. */
+  fresh: number;
+  /** Customers with an open order or a delivery today, most left to do first. */
+  customers: DashboardCustomer[];
+  /** Active drivers on shift, or off shift and still holding orders, with their open orders. */
+  drivers: { id: string; open: number; onShift: boolean }[];
+  /** The last four business days, oldest first. */
+  history: { day: string; created: number; completed: number }[];
+  /** The latest ten, newest first. */
+  failed: DashboardFailed[];
+  /** Each active driver's latest delivery, of any day, newest first. */
+  lastDeliveries: DashboardDelivery[];
+  /** Due today or overdue, without a driver. Totals cover every order, `rows` the most urgent. */
+  unassigned: { customers: DashboardUnassignedCustomer[]; rows: DashboardUnassignedOrder[] };
+  /** Each active driver's last position, when it is from today. */
+  positions: DashboardPosition[];
+}
+
+/** One card's place on the 12-column grid. */
+export interface DashboardWidget {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** `null`: never changed, so the console's default layout applies. */
+export interface DashboardLayoutDto {
+  widgets: DashboardWidget[] | null;
+}
+
 export interface ConsignmentDto {
   id: string;
   orderNo: string;
@@ -1723,6 +1820,13 @@ export const api = {
    * "no location yet" signal, not an error.
    */
   driverLatest: () => get<{ data: DriverLatestDto[] }>('/api/drivers/locations/latest'),
+
+  /** Every card of the dashboard in one answer. */
+  dashboard: () => get<DashboardDto>('/api/dashboard'),
+  /** The signed-in person's own card layout. */
+  dashboardLayout: () => get<DashboardLayoutDto>('/api/dashboard/layout'),
+  saveDashboardLayout: (widgets: DashboardWidget[] | null) =>
+    put<DashboardLayoutDto>('/api/dashboard/layout', { widgets }),
   /** One driver's last known position, any age (null if they never reported). */
   driverLastPosition: (driverId: string) =>
     get<{ data: DriverLatestDto | null }>(`/api/drivers/${driverId}/last-position`),

@@ -12,7 +12,7 @@ import { ALL_STATUSES, STATUS_META, isClosedOff, needsDriver, statusLabel, stepO
 import type { TaskStatus } from '@/domain/status';
 import type { Task } from '@/domain/types';
 import { OPS_REASON_MAX, OPS_REASON_MIN, formatOpsTime } from '@/features/opsLog/opsLogFormat';
-import { CONSIGNMENTS_KEY, DRIVERS_KEY } from '@/store/TasksProvider';
+import { BOARD_LIST_KEY, CONSIGNMENTS_KEY, DRIVERS_KEY } from '@/store/TasksProvider';
 import { requestProblem, useOverrideStatus } from '../hooks/useOverrideStatus';
 import { OrderTitle } from './OrderTitle';
 
@@ -161,6 +161,7 @@ function ChangeStatusWindow({ tasks, onClose, onDone, initial }: ChangeStatusMod
   const qc = useQueryClient();
   useEffect(() => {
     void qc.invalidateQueries({ queryKey: CONSIGNMENTS_KEY, exact: true });
+    void qc.invalidateQueries({ queryKey: BOARD_LIST_KEY });
     void qc.invalidateQueries({ queryKey: ['consignment'] });
   }, [qc]);
 
