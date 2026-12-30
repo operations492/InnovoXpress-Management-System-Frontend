@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { ConsoleLayout } from '@/layouts/ConsoleLayout';
 import { AdminOnlyRoute } from '@/app/AdminOnlyRoute';
+import { DashboardPage } from '@/features/dashboard/DashboardPage';
 import { TasksPage } from '@/features/tasks/TasksPage';
 import { UsersPage } from '@/features/users/UsersPage';
 import { ClientsPage } from '@/features/clients/ClientsPage';
@@ -24,6 +25,7 @@ export default function App() {
   return (
     <Routes>
       <Route element={<ConsoleLayout />}>
+        <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/tasks" element={<TasksPage />} />
         <Route path="/drivers" element={<DriversPage />} />
         <Route path="/chat" element={<ChatPage />} />
@@ -47,7 +49,7 @@ export default function App() {
           <Route path="/finance/rate-cards/:cardId" element={<RateCardEditorPage />} />
           <Route path="/finance/rate-cards/:cardId/test" element={<RateCardTestPage />} />
         </Route>
-        <Route path="*" element={<Navigate to="/tasks" replace />} />
+        <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Route>
     </Routes>
   );

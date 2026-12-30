@@ -12,7 +12,7 @@
 The operator-facing web console. Vite · React 19 · TypeScript · Tailwind v4 · shadcn/Radix ·
 TanStack Query · React Hook Form + Zod · React Router 7 · Leaflet · `@supabase/supabase-js`.
 
-Tests are Vitest + Testing Library on jsdom, about 1,160 in 89 files. Run them rather than trusting
+Tests are Vitest + Testing Library on jsdom, over 1,200 in 98 files. Run them rather than trusting
 that number — it moves as features land.
 
 ---
@@ -25,7 +25,7 @@ Supabase Auth issues tokens; this app never mints one and the API only verifies.
 - **`src/state/AuthProvider.tsx`** — renders `LoginPage` **instead of its children** when signed out, so
   no store ever mounts without a session. It sits above every store in `app/providers.tsx` for exactly
   that reason: `TasksProvider` queries on mount.
-- **`/login` is a render state, not a route.** `App.tsx` ends with `path="*" → /tasks`, which would
+- **`/login` is a render state, not a route.** `App.tsx` ends with `path="*" → /dashboard`, which would
   swallow it.
 - **`src/lib/api.ts`** — `ensureToken()` reads the Supabase session. A 401 triggers one
   `refreshSession()`; if that fails it signs out.
@@ -47,8 +47,8 @@ src/
   state/AuthProvider.tsx   session + profile; gates the whole tree
   store/                   server state (TasksProvider, AlertsProvider, DispatchRealtimeProvider, …) — Query lives here
   domain/                  FRAMEWORK-FREE: types, status machine, mappers, trail cleaning
-  lib/                     api.ts, supabase.ts, queryClient.ts, geocode.ts, singleFlight.ts, the realtime subscriptions
-  features/                tasks (+ import) · opsLog · quotes · clients · drivers · users · auth · chat · map · finance
+  lib/                     api.ts, supabase.ts, queryClient.ts, geocode.ts, singleFlight.ts, dashboardCache.ts, the realtime subscriptions
+  features/                dashboard · tasks (+ import) · opsLog · quotes · clients · drivers · users · auth · chat · map · finance
   components/alerts/       the bell and Alert Centre, alert cards, pop-ups
   components/map/          MapCanvas · FitBounds · InvalidateOnResize · RectangleSelect · markers
   ui/index.tsx             the @/ui barrel — hand-rolled wrappers over src/components/ui
@@ -56,6 +56,30 @@ src/
 
 ### The newer screens
 
+- **`/dashboard`** — the first page after sign-in; `/` and unknown addresses go there. Eleven cards, and **one
+  `GET /api/dashboard` feeds ten of them**, so they never disagree. The Alerts card reads `useAlerts()` and Active
+  Team Members takes names and faces from the roster (shifts come with the answer: nothing refreshes the roster): both are loaded on every page anyway.
+  - **Only the page asks** (`useDashboardFeed`, every 60 s and through `LISTS` below). A card reads its part with
+    `useCard(select)` and redraws only when that part changed. The key is `['consignments','dashboard']`, so
+    `invalidateAll()` covers it.
+  - **To add a card**: its component in `cards/`, inside `CardFrame`, and one line in `CARDS` (`registry.ts`: id,
+    title, icon, size, smallest size). **Never rename an id**, it is saved in people's layouts. Add it to
+    `DEFAULT_LAYOUT` (`layout.ts`) as well if it should be there from the start; people who saved a layout find it
+    under Edit → Add. New numbers go into the backend's `dashboard.repository.ts`, `DashboardDto` and `sample.ts`,
+    the made-up orders the Add window draws every card with. A card that reads another store checks `useSample()`.
+  - **Editing** works on a draft: Cancel drops it, and Save is the only thing that saves. Looking is plain CSS grid;
+    `EditGrid.tsx` is the only file that imports `react-grid-layout` (pinned at 2.4.0) and is downloaded on Edit,
+    so never import it elsewhere. Both draw with the sizes in `layout.ts`, and `tidy()` makes any saved layout
+    drawable. The default is saved as `null`, so a later default reaches those people too. Phones get one column
+    and no Edit.
+  - **Two copies in the browser**: the last answer in `sessionStorage` (`lib/dashboardCache.ts`), drawn at once on a
+    reload if it is from today, holds names of customers and receivers, so every sign-out clears it, next to
+    `qc.clear()` in `AuthProvider`. The layout, in `localStorage` per user, holds card ids and places only.
+- **A number on the dashboard opens Consignments with exactly the orders it counted.** Make the link with
+  `boardLink` (`domain/orderBoard.ts`), never by hand: it puts `board` and, where needed, the customer, driver or
+  status id in the URL. What a board means is the server's to say (`utils/orderBoard.ts` there). The page shows it
+  as a chip ("Daraz · Due today ×"); × or another tab leaves it. Such a list is filtered by the server and cached
+  under `BOARD_LIST_KEY`, so code that reaches the orders list by its exact key has to do the board lists as well.
 - **The orders list** is read by `useTasks`, only while Consignments is open: 500 orders per request,
   *Load more* for the next 500, 100 rows per page. Its tabs (`TASK_TABS`, `matchTab`) filter what is loaded:
   every order is in one of Active, Completed, Failed, Cancelled, and New repeats the Active ones the server
@@ -90,7 +114,7 @@ src/
   admin-only.** `App.tsx` nests them under one `AdminOnlyRoute` (`src/app/`), which shows "Not
   available" to anyone else, and `TopNav` hides the Finance dropdown/phone section and Users from
   non-admins. That is presentation — the backend refuses operators with a 403. Operators keep
-  Consignments (Quick quote included), Drivers, Map and Chat.
+  the Dashboard, Consignments (Quick quote included), Drivers, Map and Chat.
 - **`/chat`** — spaces and direct messages, operator+. `ChatProvider` subscribes to a per-user Realtime
   inbox (`chat:<uid>:inbox`); `chatCache.ts` patches messages into the cache because a chat event carries
   the whole message.
@@ -206,8 +230,8 @@ Its default marker icon breaks under the bundler, so **always `L.divIcon`**. Bey
 UI with no backend behind it has been removed, and should not come back: COD and fee (columns, totals,
 the Task Card's Invoice tab), team, building, requirements, bulk edit, order Delete (the backend has no
 order delete by design), the toast-only Label / Docket / Export / Notify / Card view toolbar buttons,
-the Auto-Assign tab, the inert Table Settings dropdowns, and the top bar's Dashboard, Reports, Search
-and gear. (The bell in the top bar is real: it opens the Alert Centre.) Per-order label / docket / POD printing is real and stays. Additional services on an
+the Auto-Assign tab, the inert Table Settings dropdowns, and the top bar's Reports, Search
+and gear. (The Dashboard there now is real, and so is the bell: it opens the Alert Centre.) Per-order label / docket / POD printing is real and stays. Additional services on an
 order are real (`consignment_services`), picked from the customer's rate card.
 
 Consignment items are real too. An item is exactly what the API takes and returns:

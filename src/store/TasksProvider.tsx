@@ -27,6 +27,10 @@ import { opsLogKey } from '@/features/opsLog/useOpsLog';
 import { assignMany, unassignMany } from './bulkOrders';
 
 export const CONSIGNMENTS_KEY = ['consignments'] as const;
+/** Under the orders' key, so every write of this console refreshes them with it. */
+export const DASHBOARD_KEY = ['consignments', 'dashboard'] as const;
+/** The order lists opened from the dashboard, filtered by the server: [...BOARD_LIST_KEY, filter]. */
+export const BOARD_LIST_KEY = ['consignments', 'board'] as const;
 export const DRIVERS_KEY = ['drivers'] as const;
 export const REFERENCE_KEY = ['reference'] as const;
 /** An order's quotes are `[...CONSIGNMENT_QUOTES_KEY, id]`; the server derives `locked` from its status. */

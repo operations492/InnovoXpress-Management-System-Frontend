@@ -3,8 +3,12 @@ import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import type { TaskFilters } from '@/domain/derive';
 import { presetRange } from '@/domain/derive';
+import { BOARD_PARAMS, readBoard } from '@/domain/orderBoard';
+import type { BoardFilter } from '@/domain/orderBoard';
 import { TAB_STATUSES, isTaskTab } from '@/domain/status';
 import type { TaskStatus, TaskTab } from '@/domain/status';
+
+const NO_BOARD = Object.fromEntries(BOARD_PARAMS.map((k) => [k, null]));
 
 function csv(v: string | null): string[] {
   return v ? v.split(',').filter(Boolean) : [];
@@ -38,6 +42,8 @@ export function useTaskFilters() {
     }),
     [params],
   );
+  /** Set when the page was opened from a number on the dashboard. */
+  const board: BoardFilter | null = useMemo(() => readBoard(params), [params]);
 
   const patch = useCallback(
     (updates: Record<string, string | null>) => {
@@ -56,7 +62,12 @@ export function useTaskFilters() {
     [setParams],
   );
 
-  const setTab = useCallback((tab: string) => patch({ tab: tab === 'active' ? null : tab }), [patch]);
+  // A board fits only its own tab, so choosing another one leaves it.
+  const setTab = useCallback(
+    (tab: string) => patch({ ...NO_BOARD, tab: tab === 'active' ? null : tab }),
+    [patch],
+  );
+  const clearBoard = useCallback(() => patch(NO_BOARD), [patch]);
   const setTableQ = useCallback((q: string) => patch({ q }), [patch]);
 
   // Date: a preset resolves to an ISO range; a calendar pick is a single custom day.
@@ -94,6 +105,8 @@ export function useTaskFilters() {
 
   return {
     filters,
+    board,
+    clearBoard,
     setTab,
     setTableQ,
     setDatePreset,

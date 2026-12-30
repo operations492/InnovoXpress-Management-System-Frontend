@@ -8,7 +8,7 @@ import { ORDER_CHAT_ROOT, orderChatKey } from '@/lib/chatCache';
 import { subscribeToDispatch } from '@/lib/mapRealtime';
 import { singleFlight } from '@/lib/singleFlight';
 import { MAP_DRIVERS_KEY, MAP_PINS_KEY } from '@/features/map/hooks/useMapData';
-import { CONSIGNMENT_QUOTES_KEY, CONSIGNMENTS_KEY } from '@/store/TasksProvider';
+import { BOARD_LIST_KEY, CONSIGNMENT_QUOTES_KEY, CONSIGNMENTS_KEY, DASHBOARD_KEY } from '@/store/TasksProvider';
 import { ALERT_UPDATES_KEY } from '@/store/alertsContext';
 
 /**
@@ -41,6 +41,7 @@ const MAX_WAIT_MS = 2_000;
  */
 const CHAT_LISTS: QueryFilters[] = [
   { queryKey: CONSIGNMENTS_KEY, exact: true },
+  { queryKey: BOARD_LIST_KEY },
   // Holds the unread messages, and today's completed pickups and deliveries.
   { queryKey: ALERT_UPDATES_KEY },
 ];
@@ -48,6 +49,7 @@ const CHAT_LISTS: QueryFilters[] = [
 /** What a change to an order can alter. */
 const LISTS: QueryFilters[] = [
   ...CHAT_LISTS,
+  { queryKey: DASHBOARD_KEY },
   { queryKey: MAP_PINS_KEY },
   { queryKey: MAP_DRIVERS_KEY },
   // A planned route's stop statuses and progress follow its orders. Its read

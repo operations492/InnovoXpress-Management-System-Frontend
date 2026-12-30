@@ -21,6 +21,10 @@ interface MapCanvasProps {
   /** Only read on mount — MapContainer ignores later changes. Reframe via FitBounds. */
   initialCenter?: [number, number];
   initialZoom?: number;
+  /** Off for a map inside a page that scrolls, or the wheel stops at the map. */
+  wheelZoom?: boolean;
+  /** Off for the same reason on a touch screen, where a finger on the map would not scroll the page. */
+  dragging?: boolean;
 }
 
 export function MapCanvas({
@@ -28,12 +32,15 @@ export function MapCanvas({
   className,
   initialCenter = DEFAULT_CENTER,
   initialZoom = DEFAULT_ZOOM,
+  wheelZoom = true,
+  dragging = true,
 }: MapCanvasProps) {
   return (
     <MapContainer
       center={initialCenter}
       zoom={initialZoom}
-      scrollWheelZoom
+      scrollWheelZoom={wheelZoom}
+      dragging={dragging}
       className={className}
       style={{ height: '100%', width: '100%' }}
     >

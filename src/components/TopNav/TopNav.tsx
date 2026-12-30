@@ -43,6 +43,7 @@ const FINANCE: { label: string; icon: IconName; path: string }[] = [
 
 /** Top-level nav (Iris shell). Every entry is a real route; Finance is the dropdown after them. */
 const NAV: NavEntry[] = [
+  { key: 'dashboard', label: 'Dashboard', icon: 'grid', path: '/dashboard' },
   { key: 'consignments', label: 'Consignments', icon: 'package', path: '/tasks' },
   { key: 'drivers', label: 'Drivers', icon: 'users', path: '/drivers' },
   { key: 'chat', label: 'Chat', icon: 'message', path: '/chat' },

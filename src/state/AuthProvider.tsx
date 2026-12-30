@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import type { ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
+import { forgetDashboard } from '@/lib/dashboardCache';
 import { api } from '@/lib/api';
 import type { MeDto } from '@/lib/api';
 import { LoginPage } from '@/features/auth/LoginPage';
@@ -77,6 +78,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (event === 'SIGNED_OUT') {
         setUser(null);
         qc.clear();
+        forgetDashboard();
       }
     });
     return () => sub.subscription.unsubscribe();
@@ -98,6 +100,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
        * login screen, so no query is mounted to refetch into the gap.
        */
       qc.clear();
+      forgetDashboard();
 
       const me = await load();
       if (!me) {
@@ -131,6 +134,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // very failures this is here to avoid.
     setUser(null);
     qc.clear();
+    forgetDashboard();
   }, [qc]);
 
   const value = useMemo(() => (user ? { user, signOut } : null), [user, signOut]);

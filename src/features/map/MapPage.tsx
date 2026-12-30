@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { ConfirmDialog, Icon, IconButton } from '@/ui';
 import { useToast } from '@/components/Toast';
 import { canAssignDriver, isClosedOff, isOpenStatus } from '@/domain/status';
 import type { TaskStatus } from '@/domain/status';
 import { nameSome } from '@/domain/format';
-import type { MapPinDto, RouteDto, RouteOptimiseDto } from '@/lib/api';
+import type { DriverLatestDto, MapPinDto, RouteDto, RouteOptimiseDto } from '@/lib/api';
 import { MapCanvas } from '@/components/map/MapCanvas';
 import { FitBounds } from '@/components/map/FitBounds';
 import { InvalidateOnResize } from '@/components/map/InvalidateOnResize';
@@ -69,6 +69,9 @@ const TASK_TAB_VALUES: TaskTab[] = ['unassigned', 'assigned', 'completed'];
  */
 export function MapPage() {
   const [params, setParams] = useSearchParams();
+  // The driver's pin clicked on the dashboard. Kept, because the effect below rewrites the address and drops it.
+  const { state: from } = useLocation();
+  const [clicked] = useState(() => (from as { position?: DriverLatestDto } | null)?.position ?? null);
 
   const [state, dispatch] = useReducer(mapViewReducer, undefined, () => ({
     ...initialMapView,
@@ -139,7 +142,11 @@ export function MapPage() {
   const mapPins = useMemo(() => mapPinsFor(pins, state), [pins, state]);
 
   const groups = useMemo(() => groupByCoord(plottable(mapPins)), [mapPins]);
-  const anchors = useMemo(() => boundsOf(mapPins), [mapPins]);
+  const lastSeen = state.tab === 'drivers' && clicked?.driverId === state.selectedDriverId ? clicked : null;
+  const anchors = useMemo(
+    () => [...(lastSeen ? [[lastSeen.lat, lastSeen.lng] as [number, number]] : []), ...boundsOf(mapPins)],
+    [lastSeen, mapPins],
+  );
 
   const tasksForDriver = useCallback(
     (driverId: string) =>
@@ -399,7 +406,10 @@ export function MapPage() {
   }, [showDrivers]);
 
   const positionsQuery = useDriverPositions(showDrivers);
-  const positions = positionsQuery.data ?? [];
+  const positions = useMemo(() => {
+    const live = showDrivers ? (positionsQuery.data ?? []) : [];
+    return lastSeen && !live.some((d) => d.driverId === lastSeen.driverId) ? [...live, lastSeen] : live;
+  }, [showDrivers, positionsQuery.data, lastSeen]);
 
   /*
    * Which driver's card is open. Held as an id rather than the position object,
@@ -462,7 +472,7 @@ export function MapPage() {
           <FitBounds intent={intent} anchors={anchors} fitToken={fitToken} />
           <InvalidateOnResize />
           {traffic && <TrafficLayer refreshToken={trafficToken} />}
-          {showDrivers && (
+          {positions.length > 0 && (
             <DriverLayer
               positions={positions}
               colorIndexOf={colorIndexOf}
