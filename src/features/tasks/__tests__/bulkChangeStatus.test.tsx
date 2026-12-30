@@ -7,6 +7,7 @@ import { ToastProvider } from '@/components/Toast';
 import { TasksProvider } from '@/store/TasksProvider';
 import { TasksPage } from '@/features/tasks/TasksPage';
 import { api } from '@/lib/api';
+import { tableCount } from '@/test/tableCount';
 import type { OverrideResultDto } from '@/lib/api';
 import type { Task } from '@/domain/types';
 import { makeTask } from '@/test/factory';
@@ -102,13 +103,13 @@ function Navigator() {
   return null;
 }
 
-async function renderPage() {
+async function renderPage(url = '/tasks') {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/tasks']}>
+      <MemoryRouter initialEntries={[url]}>
         <Navigator />
         <ToastProvider>
           <TasksProvider>
@@ -142,10 +143,9 @@ describe('TasksPage: Change status', () => {
     expect(within(bar).getAllByRole('button').map((b) => b.textContent)).toEqual([
       'Assign',
       'Assign & route',
-      'Unassign',
       'Change status',
-      '2 tasks selected',
     ]);
+    expect(screen.getByText(tableCount('2 selected'))).toBeInTheDocument();
   });
 
   it('keeps a selected order that a filter has hidden since', async () => {
@@ -169,7 +169,7 @@ describe('TasksPage: Change status', () => {
 
     act(() => win.onDone?.(result(['c2'])));
 
-    expect(screen.getByText('1 task selected')).toBeInTheDocument();
+    expect(screen.getByText(tableCount('1 selected'))).toBeInTheDocument();
     expect(within(rowOf(2)).getByRole('checkbox')).toBeChecked();
     expect(within(rowOf(1)).getByRole('checkbox')).not.toBeChecked();
     // The window stays open on every order it was opened for; it closes itself.
@@ -185,7 +185,7 @@ describe('TasksPage: Change status', () => {
 
     act(() => win.onClose());
     expect(win.open).toBe(false);
-    expect(screen.getByText('2 tasks selected')).toBeInTheDocument();
+    expect(screen.getByText(tableCount('2 selected'))).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: 'Change status' }));
     act(() => win.onDone?.(result([])));
@@ -201,7 +201,7 @@ describe('TasksPage: Change status', () => {
     expect(openedWith()).toEqual(['c2']);
 
     act(() => win.onDone?.(result(['c2'])));
-    expect(screen.getByText('1 task selected')).toBeInTheDocument();
+    expect(screen.getByText(tableCount('1 selected'))).toBeInTheDocument();
     expect(within(rowOf(1)).getByRole('checkbox')).toBeChecked();
   });
 
@@ -232,7 +232,7 @@ describe('TasksPage: Change status', () => {
   it('reads the orders again when it opens: an admin may just have put one on an invoice', async () => {
     showRealWindow = true;
     serveRows([row(1, { status: 'DELIVERED', statusLabel: 'Delivered' })]);
-    await renderPage();
+    await renderPage('/tasks?tab=completed');
     await tick(1);
     serveRows([row(1, { status: 'DELIVERED', statusLabel: 'Delivered', invoiceNumber: '1000' })]);
     await userEvent.click(screen.getByRole('button', { name: 'Change status' }));
@@ -286,7 +286,7 @@ describe('TasksPage: Change status', () => {
 
     await userEvent.click(within(dialog).getAllByRole('button', { name: 'Close' })[0]!);
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(screen.getByText('1 task selected')).toBeInTheDocument();
+    expect(screen.getByText(tableCount('1 selected'))).toBeInTheDocument();
     expect(within(rowOf(2)).getByRole('checkbox')).toBeChecked();
   }, 20_000);
 });
@@ -300,9 +300,9 @@ describe('TasksPage: No proof', () => {
       row(3, { proofLegs: [] }),
       row(4, delivered),
     ]);
-    await renderPage();
+    await renderPage('/tasks?tab=completed');
 
-    expect(within(rowOf(1)).getByText('No proof')).toBeInTheDocument();
-    expect(screen.getAllByText('No proof')).toHaveLength(1);
+    expect(within(rowOf(1)).getByRole('img', { name: /^No proof/ })).toBeInTheDocument();
+    expect(screen.getAllByRole('img', { name: /^No proof/ })).toHaveLength(1);
   });
 });

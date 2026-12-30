@@ -52,7 +52,7 @@ without touching UI.
 ## The Tasks screen
 
 Tabs **Active / Completed / Failed / New / Cancelled / Search**. A freshly created task
-is `isNew` and shows in both Active and New until any action clears it. Row targets are
+is `isNew` and shows in both Active and New until somebody edits or assigns it. Row targets are
 distinct: destination → View, driver cell → Assign, status chip → Change Status, pencil
 → Task Card, ▾ → View / Change Status / Delete. Driver assignment is orthogonal to
 status (auto-promotes Unassigned → Assigned, writes a history event, never removes the

@@ -3,10 +3,16 @@ import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import type { TaskFilters } from '@/domain/derive';
 import { presetRange } from '@/domain/derive';
-import type { TaskTab } from '@/domain/status';
+import { TAB_STATUSES, isTaskTab } from '@/domain/status';
+import type { TaskStatus, TaskTab } from '@/domain/status';
 
 function csv(v: string | null): string[] {
   return v ? v.split(',').filter(Boolean) : [];
+}
+
+/** Active is where the page opens, and where an old bookmark with a tab that is gone lands. */
+function tabOf(v: string | null): TaskTab {
+  return v && isTaskTab(v) ? v : 'active';
 }
 
 export function useTaskFilters() {
@@ -14,16 +20,17 @@ export function useTaskFilters() {
 
   const filters: TaskFilters = useMemo(
     () => ({
-      // Anything but 'search' is the list - including an old bookmarked
-      // ?tab=active / new / delivered, which would otherwise show an empty page.
-      tab: (params.get('tab') === 'search' ? 'search' : 'all') as TaskTab,
+      tab: tabOf(params.get('tab')),
       tableQ: params.get('q') || '',
       dateFilter: params.get('date') || 'all',
       dateFrom: params.get('df') || null,
       dateTo: params.get('dt') || null,
       timeFrom: params.has('t0') ? Number(params.get('t0')) : 0,
       timeTo: params.has('t1') ? Number(params.get('t1')) : 1439,
-      fStatus: csv(params.get('status')),
+      // A status ticked in one tab must not empty another that cannot hold it.
+      fStatus: csv(params.get('status')).filter((s) =>
+        TAB_STATUSES[tabOf(params.get('tab'))].includes(s as TaskStatus),
+      ),
       fType: csv(params.get('type')),
       fDriver: csv(params.get('driver')),
       sortKey: params.get('sort'),
@@ -49,7 +56,7 @@ export function useTaskFilters() {
     [setParams],
   );
 
-  const setTab = useCallback((tab: string) => patch({ tab: tab === 'search' ? 'search' : null }), [patch]);
+  const setTab = useCallback((tab: string) => patch({ tab: tab === 'active' ? null : tab }), [patch]);
   const setTableQ = useCallback((q: string) => patch({ q }), [patch]);
 
   // Date: a preset resolves to an ISO range; a calendar pick is a single custom day.

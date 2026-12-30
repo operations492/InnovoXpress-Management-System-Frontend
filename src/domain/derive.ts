@@ -4,8 +4,9 @@
  * never stored separately where it could drift.
  */
 import type { Driver, Task, TaskItem } from './types';
+import { TAB_STATUSES, isOpenStatus } from './status';
 import type { TaskTab } from './status';
-import { addDays, mainNumber, startOfDay, timeOfDayMinutes, toISO } from './format';
+import { addDays, mainNumber, secondNumber, startOfDay, timeOfDayMinutes, toISO } from './format';
 import { businessNow } from './businessTime';
 
 export interface TaskFilters {
@@ -27,7 +28,7 @@ export interface TaskFilters {
 }
 
 export const EMPTY_FILTERS: TaskFilters = {
-  tab: 'all',
+  tab: 'active',
   tableQ: '',
   dateFilter: 'all',
   dateFrom: null,
@@ -87,6 +88,16 @@ export function matchDate(task: Task, f: TaskFilters): boolean {
   return true;
 }
 
+/** Still to be done, and the time it had to be delivered by has passed. */
+export function isLate(t: Pick<Task, 'status' | 'deliverBeforeFull'>, now: Date = businessNow()): boolean {
+  if (!isOpenStatus(t.status)) return false;
+  const day = dateOnlyISO(t.deliverBeforeFull);
+  const at = timeOfDayMinutes(t.deliverBeforeFull);
+  if (day == null || at == null) return false;
+  const today = toISO(now);
+  return day < today || (day === today && at < now.getHours() * 60 + now.getMinutes());
+}
+
 function matchChecklists(task: Task, f: TaskFilters): boolean {
   if (f.fStatus.length && !f.fStatus.includes(task.status)) return false;
   if (f.fType.length && !f.fType.includes(task.type)) return false;
@@ -120,6 +131,14 @@ function sortTasks(rows: Task[], sortKey: string | null, sortDir: 'asc' | 'desc'
   if (sortKey === 'orderNo') {
     return [...rows].sort((a, b) => byNumber.compare(mainNumber(a), mainNumber(b)) * dir);
   }
+  // Blank for an order that already goes by our number; the blanks come last.
+  if (sortKey === 'ourNo') {
+    return [...rows].sort((a, b) => {
+      const [x, y] = [secondNumber(a), secondNumber(b)];
+      if (!x || !y) return Number(!x) - Number(!y);
+      return byNumber.compare(x, y) * dir;
+    });
+  }
   return [...rows].sort((a, b) => {
     const av = (a as unknown as Record<string, unknown>)[sortKey];
     const bv = (b as unknown as Record<string, unknown>)[sortKey];
@@ -131,10 +150,19 @@ function sortTasks(rows: Task[], sortKey: string | null, sortDir: 'asc' | 'desc'
   });
 }
 
+/** Whether an order belongs in a tab. */
+export function matchTab(t: Task, tab: TaskTab): boolean {
+  if (tab === 'new') return t.isNew && t.status === 'UNASSIGNED';
+  // Whatever is not over is active, so a status this console does not know is never lost.
+  if (tab === 'active') return !(['completed', 'failed', 'cancelled'] as const).some((over) => matchTab(t, over));
+  return TAB_STATUSES[tab].includes(t.status);
+}
+
 /** The fully-filtered, sorted rows for the current tab + filters. */
 export function visibleRows(tasks: Task[], f: TaskFilters): Task[] {
   const filtered = tasks.filter(
     (t) =>
+      matchTab(t, f.tab) &&
       matchDate(t, f) &&
       matchChecklists(t, f) &&
       matchQuery(t, f.tableQ),

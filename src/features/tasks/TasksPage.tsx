@@ -5,13 +5,16 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Button, ConfirmDialog, Icon, Popover, SplitButton, Tabs } from '@/ui';
+import { Button, Icon, Popover, SplitButton, Tabs } from '@/ui';
 import { useToast } from '@/components/Toast';
-import { TASK_TABS, TAB_LABELS, canAssignDriver, statusLabel } from '@/domain/status';
-import { nameSome } from '@/domain/format';
+import { cn } from '@/lib/utils';
+import { PHONE_QUERY, useMediaQuery } from '@/lib/useMediaQuery';
+import { TASK_TABS, TAB_LABELS, TAB_STATUSES, canAssignDriver, statusLabel } from '@/domain/status';
 import type { OverrideResultDto, RouteDto } from '@/lib/api';
 import type { TaskFormValues } from '@/domain/schemas';
 import type { Task, TaskItem } from '@/domain/types';
+import { NO_FILTERS, matchColumns } from './columnFilters';
+import type { ColumnFilters } from './columnFilters';
 import { useTaskFilters } from './hooks/useTaskFilters';
 import { useTask, useTasks } from './hooks/useTasks';
 import { useSelection } from './hooks/useSelection';
@@ -77,13 +80,22 @@ export function TasksPage() {
   // Ops Log filter: local and client-side, over whatever the tab and filters
   // loaded — every list row already carries its Ops Log summary.
   const [opsFilter, setOpsFilter] = useState<OpsFilter>('any');
+  // The filter row under the table's headers: local too, and only for the columns on
+  // screen, so a hidden box never narrows the list. A phone has no such row.
+  const phone = useMediaQuery(PHONE_QUERY);
+  const columns = useTableColumns();
+  const [columnFilters, setColumnFilters] = useState<ColumnFilters>(NO_FILTERS);
   const rows = useMemo(
-    () => (opsFilter === 'any' ? loadedRows : loadedRows.filter((t) => matchesOpsFilter(t, opsFilter))),
-    [loadedRows, opsFilter],
+    () =>
+      loadedRows.filter(
+        (t) => matchesOpsFilter(t, opsFilter) && (phone || matchColumns(t, columnFilters, columns.visibleKeys)),
+      ),
+    [loadedRows, opsFilter, phone, columnFilters, columns.visibleKeys],
   );
-  const totals = useMemo(
-    () => (opsFilter === 'any' ? loadedTotals : { ...loadedTotals, count: rows.length }),
-    [loadedTotals, opsFilter, rows.length],
+  const totals = useMemo(() => ({ ...loadedTotals, count: rows.length }), [loadedTotals, rows.length]);
+  const onColumnFilter = useCallback(
+    (key: string, value: string) => setColumnFilters((f) => ({ ...f, [key]: value })),
+    [],
   );
   const selection = useSelection();
 
@@ -91,7 +103,7 @@ export function TasksPage() {
   // cover every page.
   const [page, setPage] = useState(1);
   const tableRef = useRef<HTMLDivElement>(null);
-  useEffect(() => setPage(1), [filters, opsFilter]);
+  useEffect(() => setPage(1), [filters, opsFilter, columnFilters]);
   const pageCount = Math.max(1, Math.ceil(rows.length / TABLE_PAGE));
   const shownPage = Math.min(page, pageCount);
   const pageRows = useMemo(
@@ -103,7 +115,6 @@ export function TasksPage() {
     if (tableRef.current) tableRef.current.scrollTop = 0;
   };
 
-  const columns = useTableColumns();
   const actions = useTaskActions();
 
   // Modal / popover state.
@@ -124,8 +135,6 @@ export function TasksPage() {
   const [showTableSettings, setShowTableSettings] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
   const [assignTaskId, setAssignTaskId] = useState<string | null>(null); // null = bulk
-  const [unassignConfirmOpen, setUnassignConfirmOpen] = useState(false);
-  const [unassignBusy, setUnassignBusy] = useState(false);
 
   // Quick quote, and the quote it hands to the New consignment window.
   const [quickQuoteOpen, setQuickQuoteOpen] = useState(false);
@@ -179,9 +188,11 @@ export function TasksPage() {
 
   const byId = useCallback((id: string | null) => (id ? allTasks.find((t) => t.id === id) ?? null : null), [allTasks]);
 
-  // Clear selection whenever the tab changes.
+  // Clear selection whenever the tab changes, and the column filters: what was picked
+  // in one tab would leave another empty.
   useEffect(() => {
     selection.clear();
+    setColumnFilters(NO_FILTERS);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filters.tab]);
 
@@ -283,7 +294,6 @@ export function TasksPage() {
       onNewTask: () => setShowNewTask((s) => !s),
       onAssign: () => (selection.selected.length ? openAssign(null) : needSelection()),
       onRoute: () => (selection.selected.length ? openRoute(selection.selected) : needSelection()),
-      onUnassign: () => (selection.selected.length ? setUnassignConfirmOpen(true) : needSelection()),
       onChangeStatus: () => (selection.selected.length ? openBulkStatus(selection.selected) : needSelection()),
       onTableSettings: () => setShowTableSettings(true),
       onEditFirst: () => (pageRows.length ? setCardId(pageRows[0].id) : needSelection()),
@@ -327,27 +337,6 @@ export function TasksPage() {
     if (!assignTaskId) selection.clear();
   };
 
-  /* -------------------------------------------------------- Bulk unassign */
-  const unassignCount = selection.selected.length;
-  const doUnassignMany = async () => {
-    const ids = selection.selected;
-    if (!ids.length) return;
-    setUnassignBusy(true);
-    try {
-      const { counts, failed } = await actions.unassignMany(ids);
-      const skipped = failed.length
-        ? ` · ${counts.failed} skipped: ${nameSome(failed)}`
-        : '';
-      flash(`${counts.unassigned} unassigned${skipped}`);
-      selection.clear();
-    } catch (e) {
-      flash(`Could not unassign: ${e instanceof Error ? e.message : String(e)}`);
-    } finally {
-      setUnassignBusy(false);
-      setUnassignConfirmOpen(false);
-    }
-  };
-
   /* ------------------------------------------------------------------- Card */
   // Fetched in full, not taken from the list: the grid rows carry no items and
   // no timeline, so a summary here would show an itemless order and then fail
@@ -358,9 +347,11 @@ export function TasksPage() {
 
   /* --------------------------------------------------------------- New task */
   const onCreate = async (values: TaskFormValues, items: TaskItem[]) => {
-    // No tab jump any more: the one list already shows the new order, at the
-    // top. On failure the card stays open with the operator's input intact.
-    return actions.create(values, items);
+    // On failure the card stays open with the operator's input intact.
+    const task = await actions.create(values, items);
+    // Completed, Failed and Cancelled cannot show it, so on to where it is.
+    if (task && !TAB_STATUSES[filters.tab].includes(task.status)) setTab('active');
+    return task;
   };
 
   // Same reason: the read-only view shows items and history.
@@ -368,143 +359,175 @@ export function TasksPage() {
   // The map needs the detail record too — the grid row carries no driver id.
   const trackTask = useTask(trackId);
 
-  return (
-    <div className="flex h-full flex-col">
-      {/* Page head */}
-      <div className="flex items-baseline gap-3 px-4 pt-4 pb-2">
-        <h1 className="font-display text-[22px] font-bold tracking-tight text-foreground">Consignments</h1>
-        <span className="font-mono text-[11px] text-muted-foreground">
-          <b className="font-semibold text-foreground">{rows.length}</b> shown
-        </span>
-      </div>
-
-      {/* Page tabs + filters */}
-      {/* Stacked on phones: tabs (scrolling sideways), then the filters. */}
-      <div className="flex flex-col border-b sm:flex-row sm:items-end sm:justify-between sm:pr-4">
-        <div className="min-w-0 flex-1 overflow-x-auto">
-          <Tabs value={filters.tab} onChange={setTab} items={TAB_ITEMS} />
+  // Search has filters of its own.
+  const controls = filters.tab !== 'search' && (
+    <>
+      <DateFilterMenu
+        dateFilter={filters.dateFilter}
+        dateFrom={filters.dateFrom}
+        dateTo={filters.dateTo}
+        timeFrom={filters.timeFrom}
+        timeTo={filters.timeTo}
+        onPreset={setDatePreset}
+        onPickDate={setDate}
+        onTime={setTimeWindow}
+      />
+      <ActiveTasksFilterMenu
+        statuses={TAB_STATUSES[filters.tab]}
+        fStatus={filters.fStatus}
+        fType={filters.fType}
+        fDriver={filters.fDriver}
+        onStatus={setStatus}
+        onType={setType}
+        onDriver={setDriver}
+        onClear={clearChecklists}
+      />
+      <Button variant="utility" leadingIcon={<Icon name="note" size={15} />} onClick={openQuickQuote}>
+        Quick quote
+      </Button>
+      <Popover
+        open={newMenuOpen}
+        onClose={() => setNewMenuOpen(false)}
+        align="right"
+        width={200}
+        trigger={
+          <SplitButton
+            onMain={() => {
+              setNewMenuOpen(false);
+              setShowNewTask((s) => !s);
+            }}
+            onToggle={() => setNewMenuOpen((o) => !o)}
+            leadingPlus
+          >
+            New consignment
+          </SplitButton>
+        }
+      >
+        <div className="py-1">
+          <button
+            type="button"
+            className="flex w-full items-center px-3 py-2 text-left text-[13px] text-foreground transition-colors hover:bg-accent"
+            onClick={() => {
+              setNewMenuOpen(false);
+              setShowNewTask(true);
+            }}
+          >
+            New consignment
+          </button>
+          <button
+            type="button"
+            className="flex w-full items-center px-3 py-2 text-left text-[13px] text-foreground transition-colors hover:bg-accent"
+            onClick={() => {
+              setNewMenuOpen(false);
+              setShowImport(true);
+            }}
+          >
+            Import from Excel
+          </button>
         </div>
-        {filters.tab !== 'search' && (
-          <div className="flex flex-wrap items-center gap-2 px-3 py-2 sm:px-0 sm:pt-0 sm:pl-3">
-            <DateFilterMenu
-              dateFilter={filters.dateFilter}
-              dateFrom={filters.dateFrom}
-              dateTo={filters.dateTo}
-              timeFrom={filters.timeFrom}
-              timeTo={filters.timeTo}
-              onPreset={setDatePreset}
-              onPickDate={setDate}
-              onTime={setTimeWindow}
-            />
-            <ActiveTasksFilterMenu
-              fStatus={filters.fStatus}
-              fType={filters.fType}
-              fDriver={filters.fDriver}
-              onStatus={setStatus}
-              onType={setType}
-              onDriver={setDriver}
-              onClear={clearChecklists}
-            />
-            <Button variant="utility" leadingIcon={<Icon name="note" size={15} />} onClick={openQuickQuote}>
-              Quick quote
-            </Button>
-            <Popover
-              open={newMenuOpen}
-              onClose={() => setNewMenuOpen(false)}
-              align="right"
-              width={200}
-              trigger={
-                <SplitButton
-                  onMain={() => {
-                    setNewMenuOpen(false);
-                    setShowNewTask((s) => !s);
-                  }}
-                  onToggle={() => setNewMenuOpen((o) => !o)}
-                  leadingPlus
-                >
-                  New consignment
-                </SplitButton>
-              }
-            >
-              <div className="py-1">
-                <button
-                  type="button"
-                  className="flex w-full items-center px-3 py-2 text-left text-[13px] text-foreground transition-colors hover:bg-accent"
-                  onClick={() => {
-                    setNewMenuOpen(false);
-                    setShowNewTask(true);
-                  }}
-                >
-                  New consignment
-                </button>
-                <button
-                  type="button"
-                  className="flex w-full items-center px-3 py-2 text-left text-[13px] text-foreground transition-colors hover:bg-accent"
-                  onClick={() => {
-                    setNewMenuOpen(false);
-                    setShowImport(true);
-                  }}
-                >
-                  Import from Excel
-                </button>
+      </Popover>
+    </>
+  );
+
+  return (
+    <div className={cn('flex h-full flex-col', !phone && 'p-2 max-[1439px]:p-1')}>
+      {/* On a computer, one white panel holds the tabs, the toolbar and the table. */}
+      <div className={cn('flex min-h-0 flex-1 flex-col', !phone && 'rounded-md bg-card px-6 max-[1439px]:px-4')}>
+        {phone ? (
+          <>
+            <div className="flex items-baseline gap-3 px-4 pt-4 pb-2">
+              <h1 className="font-display text-[22px] font-bold tracking-tight text-foreground">Consignments</h1>
+              <span className="font-mono text-[11px] text-muted-foreground">
+                <b className="font-semibold text-foreground">{rows.length}</b> shown
+              </span>
+            </div>
+            {/* The tabs (scrolling sideways), then the filters. */}
+            <div className="flex flex-col border-b sm:flex-row sm:items-end sm:justify-between sm:pr-4">
+              <div className="min-w-0 flex-1 overflow-x-auto">
+                <Tabs value={filters.tab} onChange={setTab} items={TAB_ITEMS} />
               </div>
-            </Popover>
+              {controls && (
+                <div className="flex flex-wrap items-center gap-2 px-3 py-2 sm:px-0 sm:pt-0 sm:pl-3">{controls}</div>
+              )}
+            </div>
+          </>
+        ) : (
+          <div className="flex min-h-14 flex-wrap items-center justify-between gap-x-6 border-b">
+            <h1 className="sr-only">Consignments</h1>
+            <Tabs underline value={filters.tab} onChange={setTab} items={TAB_ITEMS} />
+            {controls && <div className="ix-tab-actions flex flex-wrap items-center gap-2 py-2">{controls}</div>}
           </div>
+        )}
+
+        {filters.tab === 'search' ? (
+          <div className={phone ? 'contents' : '-mx-4 min-h-0 flex-1 overflow-auto'}>
+            <SearchPanel onView={(id) => openView(id)} />
+          </div>
+        ) : (
+          <>
+            <TaskToolbar
+              phone={phone}
+              selectedCount={selection.selected.length}
+              totals={totals}
+              tableQ={filters.tableQ}
+              onTableQ={setTableQ}
+              actions={toolbarActions}
+              opsFilter={opsFilter}
+              onOpsFilterChange={onOpsFilterChange}
+              older={
+                <OlderOrders
+                  loaded={allTasks.length}
+                  total={list.total}
+                  hasMore={list.hasMore}
+                  loadingMore={list.loadingMore}
+                  loadMoreFailed={list.loadMoreFailed}
+                  onLoadMore={list.loadMore}
+                />
+              }
+            />
+            <div
+              ref={tableRef}
+              className={cn(
+                'min-h-0 flex-1 overflow-auto',
+                // The scrollbar stands in the panel's margin, so the table keeps the toolbar's right edge.
+                phone ? 'p-2 sm:p-4' : '-mr-[15px] pb-2 [scrollbar-gutter:stable]',
+              )}
+            >
+              <TaskTable
+                phone={phone}
+                rows={pageRows}
+                visibleKeys={columns.visibleKeys}
+                selected={selection.selected}
+                onToggleRow={selection.toggle}
+                onToggleAll={onToggleAll}
+                allChecked={allChecked}
+                emptyText={list.loading ? 'Loading…' : 'No tasks found'}
+                handlers={handlers}
+                filterRows={loadedRows}
+                columnFilters={columnFilters}
+                onColumnFilter={onColumnFilter}
+              />
+              <TablePager
+                page={shownPage}
+                pageCount={pageCount}
+                count={rows.length}
+                pageSize={TABLE_PAGE}
+                onPage={onPage}
+              />
+            </div>
+          </>
         )}
       </div>
 
-      {filters.tab === 'search' ? (
-        <SearchPanel onView={(id) => openView(id)} />
-      ) : (
-        <>
-          <TaskToolbar
-            selectedCount={selection.selected.length}
-            totals={totals}
-            tableQ={filters.tableQ}
-            onTableQ={setTableQ}
-            actions={toolbarActions}
-            opsFilter={opsFilter}
-            onOpsFilterChange={onOpsFilterChange}
-            older={
-              <OlderOrders
-                loaded={allTasks.length}
-                total={list.total}
-                hasMore={list.hasMore}
-                loadingMore={list.loadingMore}
-                loadMoreFailed={list.loadMoreFailed}
-                onLoadMore={list.loadMore}
-              />
-            }
-          />
-          <div ref={tableRef} className="min-h-0 flex-1 overflow-auto p-2 sm:p-4">
-            <NewConsignmentCard
-              open={showNewTask}
-              onClose={() => setShowNewTask(false)}
-              onCreate={onCreate}
-              handoff={handoff}
-            />
-            <TaskTable
-              rows={pageRows}
-              visibleKeys={columns.visibleKeys}
-              selected={selection.selected}
-              onToggleRow={selection.toggle}
-              onToggleAll={onToggleAll}
-              allChecked={allChecked}
-              emptyText={list.loading ? 'Loading…' : 'No tasks found'}
-              handlers={handlers}
-            />
-            <TablePager
-              page={shownPage}
-              pageCount={pageCount}
-              count={rows.length}
-              pageSize={TABLE_PAGE}
-              onPage={onPage}
-            />
-          </div>
-        </>
-      )}
-
       {/* Modals & popovers */}
+      {filters.tab !== 'search' && (
+        <NewConsignmentCard
+          open={showNewTask}
+          onClose={() => setShowNewTask(false)}
+          onCreate={onCreate}
+          handoff={handoff}
+        />
+      )}
       {showImport && <ImportDialog onClose={() => setShowImport(false)} />}
       <DriverAssignPopover
         open={assignOpen}
@@ -529,17 +552,6 @@ export function TasksPage() {
         orders={routeOrders}
         onClose={() => setRouteFor(null)}
         onDone={onRouteDone}
-      />
-      <ConfirmDialog
-        open={unassignConfirmOpen}
-        title={`Unassign ${unassignCount} orders?`}
-        body="Only orders still Assigned are changed — orders a driver has already started are skipped. Their drivers are told the job was removed."
-        confirmLabel="Unassign"
-        busy={unassignBusy}
-        onConfirm={doUnassignMany}
-        onCancel={() => {
-          if (!unassignBusy) setUnassignConfirmOpen(false);
-        }}
       />
       <TaskCardModal
         open={!!cardId}

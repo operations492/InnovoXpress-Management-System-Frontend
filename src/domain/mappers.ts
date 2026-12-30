@@ -201,6 +201,8 @@ export interface SummaryRow {
   invoiceNumber?: string | null;
   /** The unfinished route this order is on, or null. Optional for the same reason. */
   route?: RouteRefDto | null;
+  /** Nobody has changed or assigned it since it was logged. Optional for the same reason. */
+  isNew?: boolean;
   /** Unread driver messages in the order's chat. Absent while order chat is switched off. */
   chatUnread?: number;
 }
@@ -237,6 +239,7 @@ function baseTask(src: {
   deliverAfter: string;
   deliverBefore: string;
   createdAt: string;
+  isNew?: boolean;
 }): Omit<
   Task,
   | 'dest' | 'destProvince' | 'destCity' | 'destPostcode' | 'destNotes'
@@ -279,8 +282,8 @@ function baseTask(src: {
     // count of these, because pulling every name for every row would cost a
     // join per page to render "2".
     additionalServices: [],
-    // "New" means nobody has picked it up yet — there is no backend flag.
-    isNew: src.status === 'UNASSIGNED',
+    // An older backend does not say, and then every unassigned order counts as new.
+    isNew: src.isNew ?? src.status === 'UNASSIGNED',
   };
 }
 
@@ -303,6 +306,7 @@ export function summaryToTask(row: SummaryRow): Task {
       deliverAfter: row.deliverAfter,
       deliverBefore: row.deliverBefore,
       createdAt: row.createdAt,
+      isNew: row.isNew,
     }),
     dest: row.receiverLine1,
     destProvince: row.receiverProvince ?? '',

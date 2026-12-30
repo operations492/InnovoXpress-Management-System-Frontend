@@ -227,20 +227,30 @@ export function canAssignDriver(status: TaskStatus): boolean {
 /* ------------------------------------------------------------------------ tabs */
 
 /*
- * Two tabs: the list, and Search.
- *
- * There used to be Active / New / Delivered - three views of the same rows,
- * each a hard-coded status filter. They were folded into one Consignments list
- * because the Status filter on that list already does the same job, and three
- * near-identical tabs were more to read than to use. A tab no longer filters
- * anything; it only chooses between the list and the search panel.
+ * Active, Completed, Failed and Cancelled split the orders between them: every order
+ * is in exactly one. New is a second look at some of the Active ones, those nobody has
+ * touched since they were logged. Search asks the server instead of the loaded list.
  */
-export const TASK_TABS = ['all', 'search'] as const;
+export const TASK_TABS = ['active', 'completed', 'failed', 'new', 'cancelled', 'search'] as const;
 export type TaskTab = (typeof TASK_TABS)[number];
 
 export const TAB_LABELS: Record<TaskTab, string> = {
-  all: 'Consignments',
+  active: 'Active',
+  completed: 'Completed',
+  failed: 'Failed',
+  new: 'New',
+  cancelled: 'Cancelled',
   search: 'Search',
+};
+
+/** The statuses a tab can show, which are also the ones its Status filter offers. */
+export const TAB_STATUSES: Record<TaskTab, readonly TaskStatus[]> = {
+  active: OPEN_STATUSES,
+  completed: ['DELIVERED'],
+  failed: ['FAILED'],
+  new: ['UNASSIGNED'],
+  cancelled: ['CANCELLED'],
+  search: TASK_STATUSES,
 };
 
 export function isTaskTab(v: string): v is TaskTab {

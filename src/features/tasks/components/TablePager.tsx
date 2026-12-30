@@ -26,7 +26,7 @@ export function TablePager({ page, pageCount, count, pageSize, onPage }: TablePa
         <Button variant="utility" size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>
           Previous
         </Button>
-        <span className="font-mono text-[11px]">
+        <span className="text-xs tabular-nums">
           {page} / {pageCount}
         </span>
         <Button variant="utility" size="sm" disabled={page >= pageCount} onClick={() => onPage(page + 1)}>

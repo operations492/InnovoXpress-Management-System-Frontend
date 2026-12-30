@@ -141,6 +141,43 @@ body,
   outline: none;
 }
 
+/* The buttons beside the tabs of the consignments screen (computers only): one height, one corner,
+   thin outlines on the white panel. The map uses the same menus and keeps its own look. */
+.ix-tab-actions [data-slot='button'] {
+  height: 34px;
+  gap: 8px;
+  border-radius: 6px;
+  font-size: 14px;
+}
+.ix-tab-actions [data-slot='button']:not([data-size='icon']) {
+  padding-inline: 12px;
+}
+.ix-tab-actions [data-slot='button'].rounded-r-none {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.ix-tab-actions [data-slot='button'].rounded-l-none {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.ix-tab-actions [data-slot='button'] svg {
+  width: 16px;
+  height: 16px;
+}
+.ix-tab-actions [data-variant='outline'] {
+  border-color: var(--color-border-control);
+}
+.ix-tab-actions [data-variant='outline']:not(:hover) {
+  background: transparent;
+}
+.ix-tab-actions [data-variant='default'] {
+  background-clip: border-box;
+}
+/* A chosen date sits in a red frame of its own: together they are as high as the rest. */
+.ix-tab-actions .border-destructive [data-slot='button'] {
+  height: 30px;
+}
+
 /* Dual-handle range slider (time-of-day window). Two overlaid inputs; only the
    thumbs are interactive so both handles are grabbable on the same track. */
 .ix-range {

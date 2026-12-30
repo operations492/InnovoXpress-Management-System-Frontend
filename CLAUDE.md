@@ -57,7 +57,9 @@ src/
 ### The newer screens
 
 - **The orders list** is read by `useTasks`, only while Consignments is open: 500 orders per request,
-  *Load more* for the next 500, 100 rows per page. The cache under `['consignments']` is
+  *Load more* for the next 500, 100 rows per page. Its tabs (`TASK_TABS`, `matchTab`) filter what is loaded:
+  every order is in one of Active, Completed, Failed, Cancelled, and New repeats the Active ones the server
+  calls `isNew`. The bulk bar has no Unassign on purpose: Change status does it, with a reason. The cache under `['consignments']` is
   `{ tasks, total, pages }`. Select all covers every loaded row that passes the filter, so a selection can
   be longer than the server takes in one request: `store/bulkOrders.ts` (assign, unassign; the table and
   the map both use it) and `useOverrideStatus` split it and answer as one.
