@@ -85,7 +85,7 @@ export function DriverAssignPopover({
   onAssign,
   lockedReason,
 }: DriverAssignPopoverProps) {
-  const roster = useDrivers();
+  const roster = useDrivers().filter((d) => d.active);
   const [pick, setPick] = useState<string | null>(null);
 
   // Several orders have no single pickup to measure against, so the ranking and

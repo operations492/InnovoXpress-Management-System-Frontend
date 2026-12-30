@@ -1,9 +1,9 @@
 /**
  * The courier roster on the real API (`/api/drivers`).
  *
- * Writes are admin-only server-side, except adding a driver and setting their
- * app password; reads are operator+, so unlike ClientsProvider this query is not
- * gated on the role — an operator needs the roster to assign work.
+ * Reads and writes are operator+, so unlike ClientsProvider this query is not
+ * gated on the role — an operator needs the roster to assign work. A driver is
+ * never deleted, only deactivated.
  */
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -26,13 +26,15 @@ interface DriversStore {
   /** Every driver, inactive ones included, in name order. */
   drivers: Driver[];
   loading: boolean;
+  /** Any failed read. After a failed refresh `drivers` still holds the last list. */
   error: Error | null;
+  /** The list on screen is good but could not be refreshed. False when the first load failed. */
+  refreshFailed: boolean;
   /** Adds the driver and the app login typed for them. */
   create: (input: DriverInput) => Promise<DriverAccount>;
   /** Sets the app password; with an email, creates the login a driver is missing. */
   setPassword: (id: string, input: DriverPasswordInput) => Promise<DriverAccount>;
   update: (id: string, patch: DriverPatch) => Promise<DriverDetail>;
-  remove: (id: string) => Promise<void>;
   uploadDocument: (id: string, kind: DriverDocKind, file: File) => Promise<DriverDocuments>;
   removeDocument: (id: string, kind: DriverDocKind) => Promise<DriverDocuments>;
 }
@@ -50,9 +52,9 @@ export function DriversProvider({ children }: { children: ReactNode }) {
     staleTime: 60_000,
   });
 
-  const invalidate = (id?: string) => {
+  const invalidate = (id: string) => {
     void qc.invalidateQueries({ queryKey: DRIVERS_KEY });
-    if (id) void qc.invalidateQueries({ queryKey: driverKey(id) });
+    void qc.invalidateQueries({ queryKey: driverKey(id) });
   };
 
   // These two carry a typed password. A mutation keeps its input while this
@@ -79,11 +81,6 @@ export function DriversProvider({ children }: { children: ReactNode }) {
     onSuccess: (d) => invalidate(d.id),
   });
 
-  const { mutateAsync: remove } = useMutation({
-    mutationFn: (id: string) => api.deleteDriver(id).then(() => undefined),
-    onSuccess: () => invalidate(),
-  });
-
   const { mutateAsync: uploadDocument } = useMutation({
     mutationFn: ({ id, kind, file }: { id: string; kind: DriverDocKind; file: File }) =>
       api.uploadDriverDocument(id, kind, file),
@@ -103,10 +100,10 @@ export function DriversProvider({ children }: { children: ReactNode }) {
       drivers: query.data?.data ?? [],
       loading: query.isPending,
       error: (query.error as Error | null) ?? null,
+      refreshFailed: query.isRefetchError,
       create: (input) => create(input).finally(forgetCreate),
       setPassword: (id, input) => setPassword({ id, input }).finally(forgetSetPassword),
       update: (id, patch) => update({ id, patch }),
-      remove: (id) => remove(id),
       uploadDocument: (id, kind, file) => uploadDocument({ id, kind, file }),
       removeDocument: (id, kind) => removeDocument({ id, kind }),
     }),
@@ -114,12 +111,12 @@ export function DriversProvider({ children }: { children: ReactNode }) {
       query.data,
       query.isPending,
       query.error,
+      query.isRefetchError,
       create,
       forgetCreate,
       setPassword,
       forgetSetPassword,
       update,
-      remove,
       uploadDocument,
       removeDocument,
     ],

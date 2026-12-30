@@ -5,7 +5,7 @@
  * Dispatch types the login when adding a driver. The password is never shown
  * again, so editing shows the email only; a new password is set from the Drivers
  * page. The dialog closes once a new driver is saved, and stays open on them only
- * when a document did not upload. An operator adds; everything else is admin-only.
+ * when a document did not upload.
  *
  * A picked photo or ID card is only staged here, with a local preview: nothing
  * reaches Storage until "Save changes" — or, for a new driver, "Add driver",
@@ -17,7 +17,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '@/lib/api';
-import { Button, Input, Modal } from '@/ui';
+import { Button, Icon, Input, Modal, Switch } from '@/ui';
 import { useToast } from '@/components/Toast';
 import { useDriversStore } from '@/store/DriversProvider';
 import type { Driver, DriverDocKind, DriverPatch } from '@/domain/driver';
@@ -29,8 +29,6 @@ interface DriverFormDialogProps {
   open: boolean;
   /** Null to add a new driver. */
   driver: Driver | null;
-  /** Admins edit and manage documents; an operator only adds. */
-  canEdit: boolean;
   onClose: () => void;
 }
 
@@ -48,7 +46,7 @@ function reason(e: unknown): string {
   return 'Something went wrong';
 }
 
-export function DriverFormDialog({ open, driver, canEdit, onClose }: DriverFormDialogProps) {
+export function DriverFormDialog({ open, driver, onClose }: DriverFormDialogProps) {
   const store = useDriversStore();
   const qc = useQueryClient();
   const { flash } = useToast();
@@ -60,6 +58,7 @@ export function DriverFormDialog({ open, driver, canEdit, onClose }: DriverFormD
   const [name, setName] = useState(driver?.name ?? '');
   const [code, setCode] = useState(driver?.code ?? '');
   const [mobile, setMobile] = useState(driver?.mobile ?? '');
+  const [inHouse, setInHouse] = useState(driver?.inHouse ?? false);
   // Typed only when adding; `loginEmail` is the address the server holds.
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -69,6 +68,7 @@ export function DriverFormDialog({ open, driver, canEdit, onClose }: DriverFormD
     name: driver?.name ?? '',
     code: driver?.code ?? '',
     mobile: driver?.mobile ?? '',
+    inHouse: driver?.inHouse ?? false,
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -115,13 +115,17 @@ export function DriverFormDialog({ open, driver, canEdit, onClose }: DriverFormD
     gcTime: 0,
   });
 
+  // The import adds drivers without a phone, and they can be edited; one that is there cannot be emptied.
+  const needsMobile = !editing || saved.mobile !== '';
   const valid =
     t(name) !== '' &&
-    t(code) !== '' &&
-    t(mobile) !== '' &&
+    (!needsMobile || t(mobile) !== '') &&
     (editing || (t(email) !== '' && password !== ''));
   const dirty =
-    t(name) !== saved.name || t(code) !== (saved.code ?? '') || t(mobile) !== (saved.mobile ?? '');
+    t(name) !== saved.name ||
+    t(code) !== saved.code ||
+    t(mobile) !== saved.mobile ||
+    inHouse !== saved.inHouse;
   // A staged document or a marked removal is an unsaved change too.
   const docsDirty = Object.keys(pending).length > 0 || Object.keys(removals).length > 0;
 
@@ -207,9 +211,15 @@ export function DriverFormDialog({ open, driver, canEdit, onClose }: DriverFormD
     }
     setBusy(true);
     setError(null);
-    const values = { name: t(name), code: t(code), mobile: t(mobile) };
+    const values = { name: t(name), code: t(code), mobile: t(mobile), inHouse };
     try {
-      const account = await store.create({ ...values, ...login.data });
+      const account = await store.create({
+        name: values.name,
+        mobile: values.mobile,
+        ...login.data,
+        ...(values.code ? { code: values.code } : {}),
+        ...(inHouse ? { inHouse } : {}),
+      });
       setSaved(values);
       setLoginEmail(account.email);
       setDriverId(account.driverId);
@@ -239,12 +249,14 @@ export function DriverFormDialog({ open, driver, canEdit, onClose }: DriverFormD
       if (dirty) {
         const patch: DriverPatch = {};
         if (t(name) !== saved.name) patch.name = t(name);
-        if (t(code) !== saved.code) patch.code = t(code);
+        // Null clears it: a driver may have no External ID.
+        if (t(code) !== saved.code) patch.code = t(code) || null;
         if (t(mobile) !== saved.mobile) patch.mobile = t(mobile);
+        if (inHouse !== saved.inHouse) patch.inHouse = inHouse;
         await store.update(driverId, patch);
         // The server holds these now, so a retry after a failed document change
         // resends only the documents.
-        setSaved({ name: t(name), code: t(code), mobile: t(mobile) });
+        setSaved({ name: t(name), code: t(code), mobile: t(mobile), inHouse });
       }
       // Marked removals go first, one at a time; each one that lands is cleared.
       let allDone = true;
@@ -312,15 +324,15 @@ export function DriverFormDialog({ open, driver, canEdit, onClose }: DriverFormD
                 onChange={(e) => setName(e.target.value)}
               />
             </Field>
-            <Field label="Driver code" required>
+            <Field label="External ID (optional)">
               <Input
-                placeholder="DRV-009"
+                placeholder="Can stay empty"
                 maxLength={20}
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
               />
             </Field>
-            <Field label="Mobile" required>
+            <Field label="Mobile" required={needsMobile}>
               <Input
                 placeholder="+1 416 555 0134"
                 maxLength={40}
@@ -329,6 +341,16 @@ export function DriverFormDialog({ open, driver, canEdit, onClose }: DriverFormD
               />
             </Field>
           </div>
+          <label className="flex cursor-pointer items-center gap-3.5 rounded-lg border px-3.5 py-3">
+            <Icon name="truck" size={20} className="shrink-0 text-primary" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold text-foreground">In-house driver</span>
+              <span className="block text-xs text-muted-foreground">
+                Shows the vehicle inspection form in their phone app.
+              </span>
+            </span>
+            <Switch checked={inHouse} onChange={(e) => setInHouse(e.target.checked)} />
+          </label>
           {error && (
             <p role="alert" className="rounded-md bg-destructive/5 px-3 py-2 text-xs text-destructive">
               {error}
@@ -379,54 +401,52 @@ export function DriverFormDialog({ open, driver, canEdit, onClose }: DriverFormD
         </Section>
 
         {/* -------- Documents -------- */}
-        {canEdit && (
-          <Section
-            title="Documents"
-            hint="PNG, JPEG (including JFIF) or WebP, up to 10 MB. The type is checked by the file’s bytes, not its name."
-          >
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              {DOCS.map(({ kind, label, hint }) => (
-                <DriverDocSlot
-                  key={kind}
-                  kind={kind}
-                  label={label}
-                  hint={
-                    removals[kind]
-                      ? 'Removed when you save.'
-                      : pending[kind]
-                        ? editing
-                          ? 'Not saved yet — uploads when you save.'
-                          : 'Uploads when you add the driver.'
-                        : hint
-                  }
-                  // While marked for removal there is no preview (marking drops it),
-                  // so this is the saved picture, which the slot greys out.
-                  src={
-                    previews[kind] ??
-                    (editing
-                      ? kind === 'photo'
-                        ? docs.data?.photoUrl
-                        : docs.data?.idCardUrl
-                      : null)
-                  }
-                  loading={editing && docs.isPending && !previews[kind]}
-                  staged={!!pending[kind]}
-                  removing={!!removals[kind]}
-                  onPick={(f) => void pick(kind, f)}
-                  onRemove={editing ? () => markRemoval(kind) : undefined}
-                  onUndo={() => {
-                    unstage(kind);
-                    clearRemoval(kind);
-                  }}
-                  disabled={busy || uploading !== null}
-                  busyLabel={
-                    uploading === kind ? 'Uploading…' : deleting === kind ? 'Removing…' : null
-                  }
-                />
-              ))}
-            </div>
-          </Section>
-        )}
+        <Section
+          title="Documents"
+          hint="PNG, JPEG (including JFIF) or WebP, up to 10 MB. The type is checked by the file’s bytes, not its name."
+        >
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {DOCS.map(({ kind, label, hint }) => (
+              <DriverDocSlot
+                key={kind}
+                kind={kind}
+                label={label}
+                hint={
+                  removals[kind]
+                    ? 'Removed when you save.'
+                    : pending[kind]
+                      ? editing
+                        ? 'Not saved yet — uploads when you save.'
+                        : 'Uploads when you add the driver.'
+                      : hint
+                }
+                // While marked for removal there is no preview (marking drops it),
+                // so this is the saved picture, which the slot greys out.
+                src={
+                  previews[kind] ??
+                  (editing
+                    ? kind === 'photo'
+                      ? docs.data?.photoUrl
+                      : docs.data?.idCardUrl
+                    : null)
+                }
+                loading={editing && docs.isPending && !previews[kind]}
+                staged={!!pending[kind]}
+                removing={!!removals[kind]}
+                onPick={(f) => void pick(kind, f)}
+                onRemove={editing ? () => markRemoval(kind) : undefined}
+                onUndo={() => {
+                  unstage(kind);
+                  clearRemoval(kind);
+                }}
+                disabled={busy || uploading !== null}
+                busyLabel={
+                  uploading === kind ? 'Uploading…' : deleting === kind ? 'Removing…' : null
+                }
+              />
+            ))}
+          </div>
+        </Section>
       </div>
     </Modal>
   );

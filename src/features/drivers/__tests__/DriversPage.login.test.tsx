@@ -6,9 +6,8 @@ import { DriversPage } from '@/features/drivers/DriversPage';
 import { queryClient } from '@/lib/queryClient';
 
 /**
- * Dispatch types a driver's app email and password, and operators may do it as
- * well as admins. Everything else on the roster stays admin-only, so an operator
- * must not be offered a button the server refuses.
+ * Dispatch types a driver's app email and password. Operators and admins get the
+ * same page: the server refuses neither of them anything on it.
  */
 
 // No pause between keystrokes: these tests type a lot.
@@ -35,6 +34,8 @@ const driver = (id: string, name: string, code: string, loginEmail: string | nul
   shiftEndedAt: null,
   photoUrl: null,
   loginEmail,
+  inHouse: false,
+  defaultPassword: false,
 });
 
 const BILAL = driver('d1', 'Bilal Ahmed', 'DRV-002', 'bilal@example.com');
@@ -105,7 +106,7 @@ async function openSetPassword(name: string) {
 async function fillNewDriver(dialog: HTMLElement, password = 'sunny-day-7') {
   const field = (label: RegExp) => within(dialog).getByLabelText(label);
   await user.type(field(/^Name/), 'Imran Khalid');
-  await user.type(field(/^Driver code/), 'DRV-009');
+  await user.type(field(/^External ID/), 'DRV-009');
   await user.type(field(/^Mobile/), '+1 416 555 0134');
   await user.type(field(/^Email/), '  Imran@Example.com ');
   await user.type(field(/^Password/), password);
@@ -123,23 +124,25 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('Drivers page, as an operator', () => {
-  it('offers New driver, Set password and Documents, and nothing the server refuses', async () => {
+  it('offers New driver, Edit, Set password and Deactivate, and no way to delete a driver', async () => {
     openPage('operator');
     const row = await rowOf('Bilal Ahmed');
 
     expect(screen.getByRole('button', { name: 'New driver' })).toBeInTheDocument();
-    expect(
-      within(row)
-        .getAllByRole('button')
-        .map((b) => b.textContent),
-    ).toEqual(['Documents', 'Set password']);
+    expect(within(row).getAllByRole('button')).toEqual(
+      ['Edit', 'Set password', 'More for Bilal Ahmed'].map((name) =>
+        within(row).getByRole('button', { name }),
+      ),
+    );
+    await press(row, 'More for Bilal Ahmed');
+    expect(await screen.findByText('Deactivate')).toBeInTheDocument();
+    expect(screen.queryByText(/^(Remove|Delete)/)).not.toBeInTheDocument();
   });
 
   it('adds a driver with the typed login, then closes the window', async () => {
     openPage('operator');
     const dialog = await openNewDriver();
-    // Photo and ID uploads are admin-only.
-    expect(within(dialog).queryByText('Driver photo')).not.toBeInTheDocument();
+    expect(within(dialog).getByText('Driver photo')).toBeInTheDocument();
 
     await fillNewDriver(dialog);
     await press(dialog, 'Add driver');
@@ -349,7 +352,7 @@ describe('Drivers page, as an operator', () => {
     const dialog = await openNewDriver();
     for (const [label, max] of [
       [/^Name/, 120],
-      [/^Driver code/, 20],
+      [/^External ID/, 20],
       [/^Mobile/, 40],
     ] as const) {
       const field = within(dialog).getByLabelText(label);
@@ -374,11 +377,11 @@ describe('Drivers page, as an operator', () => {
 });
 
 describe('Drivers page, as an admin', () => {
-  it('keeps every other action, and Edit shows the email but no password', async () => {
+  it('has the same actions, and Edit shows the email but no password', async () => {
     openPage('admin');
     const row = await rowOf('Bilal Ahmed');
     expect(screen.getByRole('button', { name: 'New driver' })).toBeInTheDocument();
-    for (const name of ['Edit', 'Set password', 'Deactivate', 'Remove Bilal Ahmed']) {
+    for (const name of ['Edit', 'Set password', 'More for Bilal Ahmed']) {
       expect(within(row).getByRole('button', { name })).toBeInTheDocument();
     }
 

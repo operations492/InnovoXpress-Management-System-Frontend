@@ -5,9 +5,8 @@
 import { Select } from '@/ui';
 import type { SelectOption } from '@/ui';
 import { cn } from '@/lib/utils';
-import { IMPORT_FIELDS } from './importFields';
-import type { ImportFieldKey } from './importFields';
-import type { Grid, Mapping } from './parseSheet';
+import type { ImportField } from './importFields';
+import type { Grid } from './parseSheet';
 
 /** 0 → "A", 25 → "Z", 26 → "AA". */
 function columnLetter(index: number): string {
@@ -23,14 +22,16 @@ function columnLetter(index: number): string {
 
 const cell = (row: string[] | undefined, i: number) => String(row?.[i] ?? '').trim();
 
-interface Props {
+interface Props<K extends string> {
+  /** What a column can feed: the fields of an order, or of a driver. */
+  fields: ReadonlyArray<ImportField<K>>;
   grid: Grid;
   headerRow: number;
-  mapping: Mapping;
-  onChange: (column: number, field: ImportFieldKey | null) => void;
+  mapping: (K | null)[];
+  onChange: (column: number, field: K | null) => void;
 }
 
-export function MatchStep({ grid, headerRow, mapping, onChange }: Props) {
+export function MatchStep<K extends string>({ fields, grid, headerRow, mapping, onChange }: Props<K>) {
   const headers = grid[headerRow] ?? [];
   const columns = headers.map((h, i) => ({ header: String(h ?? '').trim(), i })).filter((c) => c.header !== '');
   const body = grid.slice(headerRow + 1);
@@ -45,14 +46,14 @@ export function MatchStep({ grid, headerRow, mapping, onChange }: Props) {
     return out;
   };
 
-  const usedBy = new Map<ImportFieldKey, number>();
+  const usedBy = new Map<K, number>();
   mapping.forEach((k, i) => {
     if (k) usedBy.set(k, i);
   });
 
   const optionsFor = (col: number): SelectOption[] => [
     { value: '', label: "Don't import" },
-    ...IMPORT_FIELDS.map((f) => {
+    ...fields.map((f) => {
       const other = usedBy.get(f.key);
       const elsewhere = other !== undefined && other !== col ? ` (now column ${columnLetter(other)})` : '';
       return { value: f.key, label: `${f.label}${f.required ? ' *' : ''}${elsewhere}` };
@@ -77,7 +78,9 @@ export function MatchStep({ grid, headerRow, mapping, onChange }: Props) {
           <tbody>
             {columns.map(({ header, i }) => {
               const field = mapping[i] ?? null;
-              const samples = samplesFor(i);
+              // A password is never shown, not even in the hover text.
+              const secret = fields.some((f) => f.secret && f.key === field);
+              const samples = samplesFor(i).map((s) => (secret ? '••••••••' : s));
               return (
                 <tr key={i} className={cn('border-t border-border', field ? '' : 'text-muted-foreground')}>
                   <td className="px-3 py-2 font-mono text-xs">{columnLetter(i)}</td>
@@ -100,7 +103,7 @@ export function MatchStep({ grid, headerRow, mapping, onChange }: Props) {
                       aria-label={`Import column ${columnLetter(i)} as`}
                       options={optionsFor(i)}
                       value={field ?? ''}
-                      onChange={(e) => onChange(i, (e.target.value || null) as ImportFieldKey | null)}
+                      onChange={(e) => onChange(i, (e.target.value || null) as K | null)}
                     />
                   </td>
                 </tr>

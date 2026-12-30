@@ -22,7 +22,7 @@ function reason(e: unknown): string {
 /**
  * Toasts live here, not in the provider's mutations, so the store stays usable
  * from anywhere while the console still reports what happened. Nothing throws —
- * failures come back as null/false.
+ * failures come back as null.
  */
 export function useDriverActions() {
   const store = useDriversStore();
@@ -61,17 +61,6 @@ export function useDriverActions() {
         } catch (e) {
           flash(`Could not change status: ${reason(e)}`);
           return null;
-        }
-      },
-
-      remove: async (driver: Driver): Promise<boolean> => {
-        try {
-          await store.remove(driver.id);
-          flash(`${driver.name} removed from the roster`);
-          return true;
-        } catch (e) {
-          flash(`Could not remove ${driver.name}: ${reason(e)}`);
-          return false;
         }
       },
 

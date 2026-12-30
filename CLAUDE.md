@@ -110,6 +110,15 @@ src/
   after a reload. So a pin can land while an order is being edited: `TaskCardModal` then puts in only the
   delivery pin, province and postcode and keeps what was typed, and a save without a pin reads the order
   first (`withFoundPin` in `TasksProvider`), because the PUT replaces the whole receiver.
+- **Drivers** (`features/drivers/`) — the Consignments shell: tabs, a "Default password" filter and one table;
+  the tab rules, search and order are in `domain/driver.ts`. Operators and admins can do the same things. **A driver
+  is never deleted**, only deactivated: do not add a button for it. The External ID may be empty, and an imported
+  driver may have no phone. **Everyone who reads `DRIVERS_KEY` asks with `includeInactive`**, or a refetch takes
+  the inactive ones off this page; `useDrivers()` returns them with `active`, so filter where work is given out.
+  **Import from Excel** (`features/drivers/import/`, up to 1,000 rows, 50 a request) shares `FileDropZone`, `MatchStep`
+  and `headerMatcher` with the order import. `driverImport.ts` decides who is there already: by email, else External
+  ID, else phone **and** name (a phone alone can be shared or handed on, so Review only says whose it is). Skip is the
+  default, and Update never touches the email or the password.
 - **Finance (Clients included, now at `/finance/clients`; `/clients` redirects) and `/users` are
   admin-only.** `App.tsx` nests them under one `AdminOnlyRoute` (`src/app/`), which shows "Not
   available" to anyone else, and `TopNav` hides the Finance dropdown/phone section and Users from
@@ -270,7 +279,8 @@ widths adapt to it, never the other way round.
   DOM must differ, not just the styling: the Consignments list renders `TaskCardList`, and the
   invoice, Drivers, Users and Clients lists render cards on phones. Card actions are **visible
   buttons** (Edit / Deactivate / trash), not the table's ▾ menu, built from the same handler and
-  rule helper so the two cannot drift. It returns **false in jsdom**, so tests see the desktop
+  rule helper so the two cannot drift. Drivers is the exception: its cards show the table's own actions
+  (Edit, Set password, ▾ with Deactivate). It returns **false in jsdom**, so tests see the desktop
   tree. Never render a phone copy and a desktop copy side by side with one CSS-hidden —
   `getByText` then finds two.
 - **Wide money/data grids keep their columns** (`min-w-[Npx]` rows in an `overflow-x-auto` box)

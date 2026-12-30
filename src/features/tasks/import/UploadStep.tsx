@@ -1,25 +1,17 @@
 /**
  * Step 1 — the file, and everything entered once for every order in it.
  */
-import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { DownloadIcon, FileSpreadsheetIcon, UploadIcon } from 'lucide-react';
-import { Button, Input, Select } from '@/ui';
+import { Input, Select } from '@/ui';
 import type { SelectOption } from '@/ui';
-import { cn } from '@/lib/utils';
 import { CustomerPicker } from '@/features/quotes/components/CustomerPicker';
 import type { PickedCustomer } from '@/features/quotes/components/CustomerPicker';
 import { AddressField } from '../components/AddressAutocomplete';
 import type { AddressValue } from '../components/AddressAutocomplete';
-import { ACCEPTED_FILE_TYPES } from './readWorkbook';
-import type { SheetCells } from './parseSheet';
+import { FileDropZone } from './FileDropZone';
+import type { SheetInfo } from './FileDropZone';
 
-export interface SheetInfo extends SheetCells {
-  fileName: string;
-  headerRow: number;
-  /** Non-blank rows under the header. */
-  dataRows: number;
-}
+export type { SheetInfo };
 
 export interface FileSettings {
   customer: PickedCustomer | null;
@@ -62,81 +54,21 @@ export function UploadStep({
   serviceLevelOptions,
   driverOptions,
 }: Props) {
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const [dragging, setDragging] = useState(false);
   const { customer } = settings;
 
   return (
     <div className="flex flex-col gap-4">
       {/* ---------------------------------------------------------- the file */}
-      <div
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDragging(false);
-          const f = e.dataTransfer.files?.[0];
-          if (f) onFile(f);
-        }}
-        className={cn(
-          'flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed px-4 py-6 text-center transition-colors',
-          dragging ? 'border-primary bg-primary/5' : fileError ? 'border-danger/50' : 'border-border',
-        )}
-      >
-        <FileSpreadsheetIcon className="size-6 text-muted-foreground" aria-hidden />
-        {parsing ? (
-          <span className="text-sm text-muted-foreground">Reading the file…</span>
-        ) : sheet ? (
-          <span className="flex flex-col items-center gap-0.5">
-            <span className="text-sm font-medium text-foreground">{sheet.fileName}</span>
-            <span className="text-xs text-muted-foreground">
-              {sheet.dataRows} {sheet.dataRows === 1 ? 'order' : 'orders'} · column names on row {sheet.headerRow + 1}
-            </span>
-          </span>
-        ) : (
-          <span className="flex flex-col items-center gap-0.5">
-            <span className="text-sm text-foreground">Drop an Excel or CSV file here</span>
-            <span className="text-xs text-muted-foreground">One order per row, up to 1,000 per file</span>
-          </span>
-        )}
-        <div className="flex flex-wrap items-center justify-center gap-3">
-          <Button
-            variant="utility"
-            size="sm"
-            className="max-md:h-9"
-            leadingIcon={<UploadIcon />}
-            disabled={parsing}
-            onClick={() => inputRef.current?.click()}
-          >
-            {sheet ? 'Choose another file' : 'Select file'}
-          </Button>
-          <button
-            type="button"
-            onClick={onTemplate}
-            className="inline-flex items-center gap-1 text-xs text-primary underline-offset-2 hover:underline"
-          >
-            <DownloadIcon className="size-3.5" aria-hidden />
-            Download template
-          </button>
-        </div>
-        <input
-          ref={inputRef}
-          type="file"
-          accept={ACCEPTED_FILE_TYPES}
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            // Cleared so choosing the same file again (after fixing it) still fires.
-            e.target.value = '';
-            if (f) onFile(f);
-          }}
-        />
-      </div>
-      {fileError && <p className="text-xs text-danger">{fileError}</p>}
-      {templateError && <p className="text-xs text-danger">{templateError}</p>}
+      <FileDropZone
+        sheet={sheet}
+        parsing={parsing}
+        fileError={fileError}
+        onFile={onFile}
+        onTemplate={onTemplate}
+        templateError={templateError}
+        noun={['order', 'orders']}
+        hint="One order per row, up to 1,000 per file"
+      />
 
       {/* ------------------------------------------- applies to every order */}
       <div className="grid grid-cols-1 gap-x-6 gap-y-3 md:grid-cols-2">
