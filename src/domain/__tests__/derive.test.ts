@@ -86,6 +86,42 @@ describe('visibleRows', () => {
   });
 });
 
+describe('HIGH priority orders', () => {
+  const order = (id: string, priority: Task['priority'], status: Task['status'], qty = 1) =>
+    makeTask({ id, priority, status, qty, isNew: status === 'UNASSIGNED' });
+  const ids = (tasks: Task[], f: Partial<typeof EMPTY_FILTERS> = {}) =>
+    visibleRows(tasks, { ...EMPTY_FILTERS, ...f }).map((t) => t.id);
+
+  it('come first while they are open, in the order the list has them', () => {
+    const tasks = [
+      order('a', 'Normal', 'UNASSIGNED'),
+      order('b', 'High', 'AT_DELIVERY'),
+      order('c', 'Low', 'ASSIGNED'),
+      order('d', 'High', 'UNASSIGNED'),
+    ];
+    expect(ids(tasks)).toEqual(['b', 'd', 'a', 'c']);
+    expect(ids(tasks, { tab: 'new' })).toEqual(['d', 'a']);
+  });
+
+  it('stay first whatever the table is sorted by, both ways', () => {
+    const tasks = [
+      order('n1', 'Normal', 'ASSIGNED', 1),
+      order('h2', 'High', 'ASSIGNED', 2),
+      order('n9', 'Normal', 'ASSIGNED', 9),
+      order('h5', 'High', 'ASSIGNED', 5),
+    ];
+    expect(ids(tasks, { sortKey: 'qty', sortDir: 'asc' })).toEqual(['h2', 'h5', 'n1', 'n9']);
+    expect(ids(tasks, { sortKey: 'qty', sortDir: 'desc' })).toEqual(['h5', 'h2', 'n9', 'n1']);
+    expect(ids(tasks, { sortKey: 'priority', sortDir: 'desc' })).toEqual(['h2', 'h5', 'n1', 'n9']);
+  });
+
+  it('are like any other once completed, failed or cancelled', () => {
+    for (const [tab, status] of [['completed', 'DELIVERED'], ['failed', 'FAILED'], ['cancelled', 'CANCELLED']] as const) {
+      expect(ids([order('a', 'Normal', status), order('b', 'High', status)], { tab })).toEqual(['a', 'b']);
+    }
+  });
+});
+
 describe('matchDate', () => {
   const today = new Date(2026, 5, 27); // 2026-06-27
   const on = (d: string) => makeTask({ deliverBeforeFull: d });

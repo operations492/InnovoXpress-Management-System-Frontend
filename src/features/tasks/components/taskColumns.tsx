@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils';
 import { dash, secondNumber } from '@/domain/format';
 import type { OrderNumbers } from '@/domain/format';
 import { formatInZone } from '@/domain/businessTime';
-import { isLate } from '@/domain/derive';
+import { isLate, isUrgent } from '@/domain/derive';
 import { statusLabel } from '@/domain/status';
 import type { Task } from '@/domain/types';
 import { cellText } from '../columnFilters';
@@ -358,7 +358,7 @@ export function buildColumns(visibleKeys: string[], h: ColumnHandlers, now: Date
       </button>
       {key === leads && (
         <>
-          {highInLead && t.priority === 'High' && HIGH_BADGE}
+          {highInLead && isUrgent(t) && HIGH_BADGE}
           <RowMarks task={t} now={now} h={h} />
         </>
       )}
@@ -371,7 +371,7 @@ export function buildColumns(visibleKeys: string[], h: ColumnHandlers, now: Date
     status: (t) => <StatusBadge task={t} onChangeStatus={h.onChangeStatus} />,
     driver: (t) => <TableDriver task={t} onAssign={h.onAssign} />,
     priority: (t) =>
-      t.priority === 'High' ? (
+      isUrgent(t) ? (
         HIGH_BADGE
       ) : (
         <span className={t.priority === 'Low' ? 'text-muted-foreground' : undefined}>{t.priority}</span>

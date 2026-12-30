@@ -1,5 +1,6 @@
 import { Checkbox, StatusChip } from '@/ui';
 import { cn } from '@/lib/utils';
+import { isUrgent } from '@/domain/derive';
 import { dash, mainNumber } from '@/domain/format';
 import type { Task } from '@/domain/types';
 import { NoProofChip } from './NoProofChip';
@@ -31,7 +32,7 @@ export function TaskCardList({
   return (
     <ul className="flex flex-col gap-2">
       {rows.map((t) => {
-        const high = t.priority === 'High';
+        const high = isUrgent(t);
         return (
           <li
             key={t.id}

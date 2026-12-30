@@ -88,6 +88,11 @@ export function matchDate(task: Task, f: TaskFilters): boolean {
   return true;
 }
 
+/** HIGH priority and still to be done: first in the list and red. Once it is over it is like any other. */
+export function isUrgent(t: Pick<Task, 'status' | 'priority'>): boolean {
+  return t.priority === 'High' && isOpenStatus(t.status);
+}
+
 /** Still to be done, and the time it had to be delivered by has passed. */
 export function isLate(t: Pick<Task, 'status' | 'deliverBeforeFull'>, now: Date = businessNow()): boolean {
   if (!isOpenStatus(t.status)) return false;
@@ -158,7 +163,7 @@ export function matchTab(t: Task, tab: TaskTab): boolean {
   return TAB_STATUSES[tab].includes(t.status);
 }
 
-/** The fully-filtered, sorted rows for the current tab + filters. */
+/** The fully-filtered, sorted rows for the current tab + filters. Urgent orders come first, whatever the sort. */
 export function visibleRows(tasks: Task[], f: TaskFilters): Task[] {
   const filtered = tasks.filter(
     (t) =>
@@ -167,7 +172,8 @@ export function visibleRows(tasks: Task[], f: TaskFilters): Task[] {
       matchChecklists(t, f) &&
       matchQuery(t, f.tableQ),
   );
-  return sortTasks(filtered, f.sortKey, f.sortDir);
+  const sorted = sortTasks(filtered, f.sortKey, f.sortDir);
+  return [...sorted.filter(isUrgent), ...sorted.filter((t) => !isUrgent(t))];
 }
 
 /** The toolbar's footer figures. There is no money on an order, so only a count. */

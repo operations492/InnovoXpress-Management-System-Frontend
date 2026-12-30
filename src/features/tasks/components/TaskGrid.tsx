@@ -4,7 +4,7 @@ import { Checkbox, Icon, IconButton } from '@/ui';
 import { cn } from '@/lib/utils';
 import { useMediaQuery } from '@/lib/useMediaQuery';
 import { businessNow } from '@/domain/businessTime';
-import { isLate } from '@/domain/derive';
+import { isUrgent } from '@/domain/derive';
 import { statusColorVar } from '@/domain/status';
 import type { Task } from '@/domain/types';
 import { filterKind, filterOptions } from '../columnFilters';
@@ -165,7 +165,7 @@ export function TaskGrid({
                   '[&>td]:h-12 [&>td]:border-b',
                   picked
                     ? 'bg-primary-soft'
-                    : t.priority === 'High' || isLate(t, now)
+                    : isUrgent(t)
                       ? 'bg-danger/[0.06] hover:bg-danger/10'
                       : 'hover:bg-soft',
                 )}
