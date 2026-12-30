@@ -71,6 +71,43 @@ describe('a row of the orders table', () => {
     expect(cells()('Priority')).toHaveTextContent('HIGH');
   });
 
+  it('is red only for a HIGH order that is still open; a late one has just its clock', () => {
+    const late = { deliverBeforeFull: '2026-12-29 9:00 AM', deliverBefore: 'Dec 29 9:00 AM' };
+    show([
+      makeTask({ priority: 'High' }),
+      makeTask(late),
+      makeTask({ priority: 'High', status: 'DELIVERED' }),
+      makeTask({ priority: 'High', status: 'FAILED' }),
+      makeTask({ priority: 'High', status: 'CANCELLED' }),
+    ]);
+    const red = screen.getAllByLabelText('Select row').map((box) => /bg-danger/.test(box.closest('tr')!.className));
+    expect(red).toEqual([true, false, false, false, false]);
+    expect(signs()).toEqual(['Late: it had to be delivered by Dec 29 9:00 AM']);
+    // The priority stays readable, without the red.
+    expect(screen.getAllByText('HIGH')).toHaveLength(1);
+    expect(cells(2)('Priority')).toHaveTextContent('High');
+  });
+
+  it('is red on a phone for the same orders', () => {
+    render(
+      <TaskTable
+        phone
+        rows={[makeTask({ priority: 'High' }), makeTask({ priority: 'High', status: 'CANCELLED' })]}
+        visibleKeys={DEFAULTS}
+        selected={[]}
+        onToggleRow={() => {}}
+        onToggleAll={() => {}}
+        allChecked={false}
+        handlers={h}
+        filterRows={[]}
+        columnFilters={NO_FILTERS}
+        onColumnFilter={() => {}}
+      />,
+    );
+    expect(screen.getAllByTitle('High priority')).toHaveLength(1);
+    expect(screen.getAllByRole('listitem').map((li) => /bg-danger/.test(li.className))).toEqual([true, false]);
+  });
+
   it('says HIGH beside the number when the Priority column is hidden', () => {
     show([makeTask({ priority: 'High' })], ['orderNo', 'driver']);
     expect(cells()('Consignment No')).toHaveTextContent('HIGH');
