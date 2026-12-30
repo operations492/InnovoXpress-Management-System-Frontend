@@ -57,6 +57,8 @@ const ROSTER = [
   { id: 'd3', name: 'Ali Raza', code: 'DRV-005', mobile: null, active: true, activeLoad: 2 },
   // Clocked off, so the ranking endpoint never returns them.
   { id: 'd9', name: 'Zain Ul Abideen', code: 'DRV-007', mobile: null, active: true, activeLoad: 0 },
+  // Left the company: never offered.
+  { id: 'd10', name: 'Former Faisal', code: 'DRV-008', mobile: null, active: false, activeLoad: 0 },
 ];
 
 const near = (over: Record<string, unknown> = {}) => ({
@@ -267,6 +269,7 @@ describe('ranked mode', () => {
     open();
 
     const row = await screen.findByRole('button', { name: /Zain Ul Abideen/i });
+    expect(screen.queryByText('Former Faisal')).not.toBeInTheDocument();
     // Present so the list does not silently shrink, disabled because the backend
     // would refuse the assignment with a 409 anyway.
     expect(within(row).getByText('Off shift')).toBeInTheDocument();

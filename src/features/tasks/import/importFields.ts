@@ -28,11 +28,14 @@ export type ImportFieldKey =
   | TimeField
   | 'serviceLevel';
 
-export interface ImportField {
-  key: ImportFieldKey;
+/** The keys are the orders' own unless said: the driver import has its own list. */
+export interface ImportField<K extends string = ImportFieldKey> {
+  key: K;
   label: string;
   required: boolean;
   synonyms: string[];
+  /** Its values are never shown on screen: a password. */
+  secret?: boolean;
 }
 
 /** External ID names the import learned later — see `LEARNED_LATER`. */
@@ -256,16 +259,19 @@ export function normaliseHeader(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
-const FIELD_BY_SYNONYM: ReadonlyMap<string, ImportFieldKey> = new Map(
-  IMPORT_FIELDS.flatMap((f) => f.synonyms.map((syn) => [syn, f.key] as const)),
-);
-
-/** The field a spreadsheet header names, or null when it is not one we recognise. */
-export function fieldForHeader(header: string): ImportFieldKey | null {
-  const key = normaliseHeader(header);
-  if (!key) return null;
-  return FIELD_BY_SYNONYM.get(key) ?? null;
+/** For one list of fields: the field a spreadsheet header names, or null when it is not one we recognise. */
+export function headerMatcher<K extends string>(fields: ImportField<K>[]): (header: string) => K | null {
+  const bySynonym: ReadonlyMap<string, K> = new Map(
+    fields.flatMap((f) => f.synonyms.map((syn) => [syn, f.key] as const)),
+  );
+  return (header) => {
+    const key = normaliseHeader(header);
+    if (!key) return null;
+    return bySynonym.get(key) ?? null;
+  };
 }
+
+export const fieldForHeader = headerMatcher(IMPORT_FIELDS);
 
 /** The downloadable template's header row: every field except Item reference. */
 export const TEMPLATE_HEADERS: string[] = IMPORT_FIELDS.filter((f) => f.key !== 'itemReference').map(

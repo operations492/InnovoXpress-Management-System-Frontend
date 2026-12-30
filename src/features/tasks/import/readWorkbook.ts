@@ -59,16 +59,32 @@ export async function readSheetFile(file: File): Promise<SheetCells> {
   return { grid, exact };
 }
 
-/** Download a blank import template with the example row filled in. */
-export async function downloadTemplate(): Promise<void> {
+export interface ImportTemplate {
+  headers: string[];
+  /** One value per header. */
+  example: string[];
+  /** The sheet's name. */
+  sheet: string;
+  file: string;
+}
+
+const ORDER_TEMPLATE: ImportTemplate = {
+  headers: TEMPLATE_HEADERS,
+  example: TEMPLATE_EXAMPLE_ROW,
+  sheet: 'Orders',
+  file: 'innovo-import-template.xlsx',
+};
+
+/** Download a blank import template with the example row filled in. The orders' one unless told otherwise. */
+export async function downloadTemplate(t: ImportTemplate = ORDER_TEMPLATE): Promise<void> {
   const XLSX = await import('xlsx');
   // Numbers go in as numbers, so Excel does not flag the example's Pieces and Weight as text.
-  const example = TEMPLATE_EXAMPLE_ROW.map((v) => (/^\d+(?:\.\d+)?$/.test(v) ? Number(v) : v));
-  const ws = XLSX.utils.aoa_to_sheet([TEMPLATE_HEADERS, example]);
-  ws['!cols'] = TEMPLATE_HEADERS.map((h, i) => ({
-    wch: Math.max(12, h.length + 2, String(TEMPLATE_EXAMPLE_ROW[i] ?? '').length + 2),
+  const example = t.example.map((v) => (/^\d+(?:\.\d+)?$/.test(v) ? Number(v) : v));
+  const ws = XLSX.utils.aoa_to_sheet([t.headers, example]);
+  ws['!cols'] = t.headers.map((h, i) => ({
+    wch: Math.max(12, h.length + 2, String(t.example[i] ?? '').length + 2),
   }));
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Orders');
-  XLSX.writeFile(wb, 'innovo-import-template.xlsx');
+  XLSX.utils.book_append_sheet(wb, ws, t.sheet);
+  XLSX.writeFile(wb, t.file);
 }

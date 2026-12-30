@@ -120,16 +120,21 @@ export interface CreateOrderPayload {
  *
  * A row naming the receiver or the address beats any that names neither, however many that names: the
  * second line of a two-line header ("Ready time | Pickup before | …"), or an item summary under a short table.
+ * (Orders only: another import's `match` never answers those two.)
  */
-export function findHeaderRow(grid: Grid, maxScan = 15): number {
+export function findHeaderRow(
+  grid: Grid,
+  maxScan = 15,
+  match: (header: string) => string | null = fieldForHeader,
+): number {
   const limit = Math.min(grid.length, maxScan);
   let best = -1;
   let most = 1;
   let bestIsTable = false;
   for (let i = 0; i < limit; i++) {
-    const fields = new Set<ImportFieldKey>();
+    const fields = new Set<string>();
     for (const cell of grid[i] ?? []) {
-      const f = fieldForHeader(cell ?? '');
+      const f = match(cell ?? '');
       if (f) fields.add(f);
     }
     const isTable = fields.has('receiverName') || fields.has('address');
@@ -146,12 +151,17 @@ export function findHeaderRow(grid: Grid, maxScan = 15): number {
  * Guess each column's field from its header. Each field is used once: the first column wins. Names the
  * import learned later come second, so a file with "PO Number" and "Order No" still matches Order No.
  */
-export function autoMatch(headers: string[]): Mapping {
-  const used = new Set<ImportFieldKey>();
-  const out: Mapping = headers.map(() => null);
+export function autoMatch(headers: string[]): Mapping;
+export function autoMatch<K extends string>(headers: string[], match: (header: string) => K | null): (K | null)[];
+export function autoMatch(
+  headers: string[],
+  match: (header: string) => string | null = fieldForHeader,
+): (string | null)[] {
+  const used = new Set<string>();
+  const out: (string | null)[] = headers.map(() => null);
   for (const later of [false, true]) {
     headers.forEach((h, i) => {
-      const f = fieldForHeader(h ?? '');
+      const f = match(h ?? '');
       if (!f || used.has(f) || LEARNED_LATER.has(normaliseHeader(h)) !== later) return;
       used.add(f);
       out[i] = f;

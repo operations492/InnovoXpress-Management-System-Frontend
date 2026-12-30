@@ -242,6 +242,10 @@ export interface DriverDto {
   photoUrl: string | null;
   /** The app sign-in address; null only for a driver with no login. */
   loginEmail: string | null;
+  /** Sees the vehicle inspection form in the phone app. */
+  inHouse: boolean;
+  /** Their login still has the default password. */
+  defaultPassword: boolean;
 }
 
 export interface ItemDto {
@@ -1628,12 +1632,12 @@ export const api = {
   /** Sets a driver's app password. The server refuses a login that belongs to staff. */
   setDriverPassword: (id: string, body: SetDriverPasswordPayload) =>
     post<DriverAccountDto>(`/api/users/drivers/${id}/password`, body),
+  /** At most 100 rows a request. Always answers 200: a refused row is in `failed`, by its position. */
+  importDrivers: (rows: ImportDriverRow[]) =>
+    post<ImportDriversResult>('/api/users/drivers/import', { rows }),
 
   updateDriver: (id: string, body: UpdateDriverPayload) =>
     patch<DriverDetailDto>(`/api/drivers/${id}`, body),
-
-  /** 409 once the driver has any consignment or proof — deactivate instead. */
-  deleteDriver: (id: string) => del<{ deleted: boolean }>(`/api/drivers/${id}`),
 
   driverDocuments: (id: string) => get<DriverDocumentsDto>(`/api/drivers/${id}/documents`),
 
@@ -1643,7 +1647,7 @@ export const api = {
     body.append('file', file);
     return post<DriverDocumentsDto>(`/api/drivers/${id}/documents/${kind}`, body);
   },
-  /** Admin removes a wrong upload; answers with the fresh links, like the upload. */
+  /** Removes a wrong upload; answers with the fresh links, like the upload. */
   deleteDriverDocument: (id: string, kind: DriverDocKind) =>
     del<DriverDocumentsDto>(`/api/drivers/${id}/documents/${kind}`),
 
@@ -1729,7 +1733,7 @@ export const api = {
 
   /* ---------------------------------------------------------------- users */
   // Every one of these is admin-only server-side. An operator gets a 403 even
-  // if they reach the page. (The two driver-login calls above are operator+.)
+  // if they reach the page. (The driver-login calls above are operator+.)
 
   listUsers: (params: { role?: string; q?: string; includeInactive?: string } = {}) => {
     const qs = new URLSearchParams();
@@ -2789,10 +2793,11 @@ export interface DriverDocumentsDto {
 /** A new driver and the app login typed for them. */
 export interface CreateDriverPayload {
   name: string;
-  code: string;
+  code?: string | null;
   mobile: string;
   email: string;
   password: string;
+  inHouse?: boolean;
 }
 
 /** `email` only when the driver has no login yet: it creates one. */
@@ -2814,6 +2819,31 @@ export interface UpdateDriverPayload {
   email?: string | null;
   /** Deactivating also closes an open shift, server-side. */
   active?: boolean;
+  inHouse?: boolean;
+}
+
+/**
+ * One row of a drivers file: a new driver, or changes to one who is there already.
+ * A new one without a password gets the default; an existing one's email and
+ * password cannot be sent.
+ */
+export type ImportDriverRow =
+  | {
+      name: string;
+      email: string;
+      mobile?: string;
+      code?: string;
+      password?: string;
+      inHouse?: boolean;
+    }
+  | { updateId: string; name?: string; mobile?: string; code?: string; inHouse?: boolean };
+
+/** Driver import, reported per row (`index` is the row's position in the request). */
+export interface ImportDriversResult {
+  created: { index: number; id: string }[];
+  updated: { index: number; id: string }[];
+  failed: { index: number; code: string; message: string }[];
+  counts: { requested: number; created: number; updated: number; failed: number };
 }
 
 export interface UnlinkedDriverDto {

@@ -200,7 +200,7 @@ function ChangeStatusWindow({ tasks, onClose, onDone, initial }: ChangeStatusMod
 
   const driversQuery = useQuery({
     queryKey: DRIVERS_KEY,
-    queryFn: () => api.listDrivers(),
+    queryFn: () => api.listDrivers({ includeInactive: 'true' }),
     staleTime: 60_000,
   });
   const drivers = useMemo(

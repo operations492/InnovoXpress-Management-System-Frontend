@@ -25,6 +25,8 @@ const driver = (id: string, name: string, extra: Partial<DriverDto> = {}): Drive
   shiftEndedAt: null,
   photoUrl: null,
   loginEmail: null,
+  inHouse: false,
+  defaultPassword: false,
   ...extra,
 });
 

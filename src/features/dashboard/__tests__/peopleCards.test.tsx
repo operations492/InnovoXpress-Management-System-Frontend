@@ -352,6 +352,8 @@ describe('TeamCard', () => {
     shiftEndedAt: null,
     photoUrl: null,
     loginEmail: null,
+    inHouse: false,
+    defaultPassword: false,
     ...p,
   });
 

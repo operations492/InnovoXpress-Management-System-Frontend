@@ -5,6 +5,8 @@ import type { Driver } from '@/domain/types';
 
 export interface DriverWithLoad extends Driver {
   load: number;
+  /** False: they left. Their old orders are still theirs, but they get no work. */
+  active: boolean;
 }
 
 /**
@@ -18,7 +20,9 @@ export interface DriverWithLoad extends Driver {
 export function useDrivers(): DriverWithLoad[] {
   const { data } = useQuery({
     queryKey: DRIVERS_KEY,
-    queryFn: () => api.listDrivers(),
+    // Everyone who shares DRIVERS_KEY asks the same question, or a refetch here would take the
+    // inactive drivers off the Drivers page.
+    queryFn: () => api.listDrivers({ includeInactive: 'true' }),
     staleTime: 60_000,
   });
 
@@ -28,5 +32,6 @@ export function useDrivers(): DriverWithLoad[] {
     code: d.code ?? '',
     mobile: d.mobile ?? '',
     load: d.activeLoad,
+    active: d.active,
   }));
 }

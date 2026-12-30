@@ -130,7 +130,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
   const serviceLevels = useServiceLevels();
   const driversQuery = useQuery({
     queryKey: DRIVERS_KEY,
-    queryFn: () => api.listDrivers(),
+    queryFn: () => api.listDrivers({ includeInactive: 'true' }),
     staleTime: 60_000,
   });
   // The server refuses work for anyone off shift; offering them would only produce failures.
@@ -789,7 +789,13 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
       {step === 'match' && sheet && mapping && (
         <div className="flex flex-col gap-3">
           {timesNote}
-          <MatchStep grid={sheet.grid} headerRow={sheet.headerRow} mapping={mapping} onChange={setColumn} />
+          <MatchStep
+            fields={IMPORT_FIELDS}
+            grid={sheet.grid}
+            headerRow={sheet.headerRow}
+            mapping={mapping}
+            onChange={setColumn}
+          />
         </div>
       )}
 
