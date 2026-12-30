@@ -6,6 +6,9 @@ import {
   OPEN_STATUSES,
   TASK_STATUSES,
   STATUS_META,
+  TAB_LABELS,
+  TAB_STATUSES,
+  TASK_TABS,
   canAssignDriver,
   canTransition,
   changeStatusOptions,
@@ -186,12 +189,23 @@ describe('changeStatusOptions', () => {
 });
 
 describe('tabs', () => {
-  it('has one list and Search - the old status tabs are gone', () => {
-    expect(isTaskTab('all')).toBe(true);
-    expect(isTaskTab('search')).toBe(true);
-    expect(isTaskTab('active')).toBe(false);
+  it('are these six, in this order', () => {
+    expect(TASK_TABS.map((t) => TAB_LABELS[t])).toEqual([
+      'Active',
+      'Completed',
+      'Failed',
+      'New',
+      'Cancelled',
+      'Search',
+    ]);
+    expect(isTaskTab('active')).toBe(true);
+    expect(isTaskTab('all')).toBe(false);
     expect(isTaskTab('delivered')).toBe(false);
-    expect(isTaskTab('new')).toBe(false);
+  });
+
+  it('share every status out once between Active, Completed, Failed and Cancelled', () => {
+    const shared = (['active', 'completed', 'failed', 'cancelled'] as const).flatMap((t) => TAB_STATUSES[t]);
+    expect([...shared].sort()).toEqual([...ALL_STATUSES].sort());
   });
 });
 

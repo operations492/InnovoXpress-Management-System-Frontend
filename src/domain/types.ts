@@ -166,7 +166,7 @@ export interface Task {
    */
   chatUnread?: number;
 
-  // UI flags.
+  /** Logged, and nobody has changed or assigned it since: the New tab. */
   isNew: boolean;
 }
 

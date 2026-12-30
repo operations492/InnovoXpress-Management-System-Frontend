@@ -94,10 +94,15 @@ describe('TasksPage (smoke)', () => {
   it('mounts the toolbar and tabs', async () => {
     renderPage();
     expect(screen.getAllByText(/New consignment/).length).toBeGreaterThan(0);
-    // One list and Search; the Active / New / Delivered tabs were folded in.
-    expect(screen.getByRole('tab', { name: /Consignments/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /Search/ })).toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: /Delivered/ })).toBeNull();
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual([
+      'Active',
+      'Completed',
+      'Failed',
+      'New',
+      'Cancelled',
+      'Search',
+    ]);
+    expect(screen.getByRole('tab', { name: 'Active' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('renders a row fetched from the API', async () => {
@@ -107,7 +112,7 @@ describe('TasksPage (smoke)', () => {
     await waitFor(() => {
       expect(screen.getByText('DRZ-20260815-0001')).toBeInTheDocument();
     });
-    // It goes by the client's own number, which opens it; ours stands under it.
+    // It goes by the client's own number, which opens it; ours stands beside it.
     expect(screen.getByRole('button', { name: 'DRZ-PK-1' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'DRZ-20260815-0001' })).toBeNull();
   });

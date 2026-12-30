@@ -7,6 +7,7 @@ import { ToastProvider } from '@/components/Toast';
 import { TasksProvider } from '@/store/TasksProvider';
 import { TasksPage } from '@/features/tasks/TasksPage';
 import { api } from '@/lib/api';
+import { tableCount } from '@/test/tableCount';
 import type { RouteDto } from '@/lib/api';
 
 /*
@@ -143,7 +144,7 @@ describe('TasksPage: Assign & route', () => {
     await userEvent.click(win.getByRole('button', { name: 'Cancel' }));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(screen.getByText('2 tasks selected')).toBeInTheDocument();
+    expect(screen.getByText(tableCount('2 selected'))).toBeInTheDocument();
   });
 
   it('shows the orders as the list has them now, with who called off which one', async () => {

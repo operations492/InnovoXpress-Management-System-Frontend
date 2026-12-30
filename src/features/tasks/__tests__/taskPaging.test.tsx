@@ -6,6 +6,8 @@ import { ToastProvider } from '@/components/Toast';
 import { TasksProvider } from '@/store/TasksProvider';
 import { TasksPage } from '@/features/tasks/TasksPage';
 import { ApiError, api } from '@/lib/api';
+import { PHONE_QUERY } from '@/lib/useMediaQuery';
+import { tableCount } from '@/test/tableCount';
 
 /**
  * The orders table with more orders than fit on one screen: its pages, Select all
@@ -124,7 +126,7 @@ describe('the pages of the orders table', () => {
     expect(onScreen()).toBe(50);
     expect(button('Next')).toBeDisabled();
     // The count is of every order, not of the page.
-    expect(screen.getByText('250 Tasks')).toBeInTheDocument();
+    expect(screen.getByText(tableCount('250 tasks'))).toBeInTheDocument();
   });
 
   it('has no pager when everything fits', async () => {
@@ -140,7 +142,7 @@ describe('the pages of the orders table', () => {
     renderPage();
     await screen.findByText(no(1));
     fireEvent.click(selectAll());
-    expect(screen.getByText('250 tasks selected')).toBeInTheDocument();
+    expect(screen.getByText(tableCount('250 selected'))).toBeInTheDocument();
     expect(selectAll()).toHaveAttribute('aria-checked', 'true');
 
     click('Next');
@@ -148,11 +150,11 @@ describe('the pages of the orders table', () => {
     fireEvent.click(boxOf(101));
     click('Previous');
     // Every row on this page is ticked, but not every row.
-    expect(screen.getByText('249 tasks selected')).toBeInTheDocument();
+    expect(screen.getByText(tableCount('249 selected'))).toBeInTheDocument();
     expect(selectAll()).toHaveAttribute('aria-checked', 'mixed');
 
     fireEvent.click(selectAll());
-    expect(screen.getByText('250 tasks selected')).toBeInTheDocument();
+    expect(screen.getByText(tableCount('250 selected'))).toBeInTheDocument();
     fireEvent.click(selectAll());
     expect(screen.queryByText(/selected$/)).not.toBeInTheDocument();
   });
@@ -171,19 +173,28 @@ describe('the pages of the orders table', () => {
 
     // Matches 0100 to 0199.
     act(() => goTo('/tasks?q=0815-01'));
-    expect(await screen.findByText('100 Tasks')).toBeInTheDocument();
+    expect(await screen.findByText(tableCount('100 tasks'))).toBeInTheDocument();
     fireEvent.click(selectAll());
-    expect(screen.getByText('100 tasks selected')).toBeInTheDocument();
+    expect(screen.getByText(tableCount('100 selected'))).toBeInTheDocument();
   });
 
-  it('Edit opens the first order on screen', async () => {
+  it('on a phone the page is as it was: a title, cards, and Edit opens the first order on screen', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === PHONE_QUERY,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
     rows = orders(150);
     const detail = vi.spyOn(api, 'getConsignment').mockRejectedValue(new ApiError(404, 'X', 'no'));
     renderPage();
     await screen.findByText(no(1));
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.getByText('150 Tasks')).toBeInTheDocument();
+    expect(button('Change status')).not.toBeInTheDocument();
     click('Next');
     fireEvent.click(screen.getByTitle('Edit'));
     await waitFor(() => expect(detail).toHaveBeenCalledWith('c101'));
+    vi.unstubAllGlobals();
   });
 
   it('says that it is loading, not that there are no orders', async () => {
@@ -214,7 +225,7 @@ describe('Load more', () => {
     expect(await screen.findByText('1 / 6')).toBeInTheDocument();
     expect(pagesAsked()).toEqual([1, 2]);
     expect(list.mock.calls.every(([p]) => p.pageSize === 500)).toBe(true);
-    expect(screen.getByText('600 Tasks')).toBeInTheDocument();
+    expect(screen.getByText(tableCount('600 tasks'))).toBeInTheDocument();
     expect(button('Load more')).not.toBeInTheDocument();
   });
 
@@ -229,11 +240,11 @@ describe('Load more', () => {
     expect(above('Load more')).toBe(true);
 
     fireEvent.click(selectAll());
-    expect(screen.getByText('500 tasks selected')).toBeInTheDocument();
+    expect(screen.getByText(tableCount('500 selected'))).toBeInTheDocument();
     expect(above('Newest 500 of 600 orders loaded')).toBe(true);
     click('Load more');
     await waitFor(() => expect(button('Load more')).not.toBeInTheDocument());
-    expect(screen.getByText('500 tasks selected')).toBeInTheDocument();
+    expect(screen.getByText(tableCount('500 selected'))).toBeInTheDocument();
   });
 
   it('keeps the rows and says so when it fails, and tries the same page again', async () => {
@@ -244,11 +255,11 @@ describe('Load more', () => {
     click('Load more');
     expect(await screen.findByText('Could not load more. Try again.')).toBeInTheDocument();
     expect(onScreen()).toBe(100);
-    expect(screen.getByText('500 Tasks')).toBeInTheDocument();
+    expect(screen.getByText(tableCount('500 tasks'))).toBeInTheDocument();
 
     list.mockClear();
     click('Load more');
-    expect(await screen.findByText('600 Tasks')).toBeInTheDocument();
+    expect(await screen.findByText(tableCount('600 tasks'))).toBeInTheDocument();
     expect(pagesAsked()).toEqual([1, 2]);
     expect(screen.queryByText(/Could not load more/)).not.toBeInTheDocument();
   });
@@ -258,11 +269,11 @@ describe('Load more', () => {
     const { client } = renderPage();
     await screen.findByText(no(1));
     click('Load more');
-    await screen.findByText('600 Tasks');
+    await screen.findByText(tableCount('600 tasks'));
     list.mockClear();
     await act(() => client.invalidateQueries({ queryKey: ['consignments'], exact: true }));
     expect(pagesAsked()).toEqual([1, 2]);
-    expect(screen.getByText('600 Tasks')).toBeInTheDocument();
+    expect(screen.getByText(tableCount('600 tasks'))).toBeInTheDocument();
   });
 });
 
@@ -281,9 +292,9 @@ describe('many selected orders', () => {
     renderPage();
     await screen.findByText(no(1));
     click('Load more');
-    await screen.findByText('600 Tasks');
+    await screen.findByText(tableCount('600 tasks'));
     fireEvent.click(selectAll());
-    expect(screen.getByText('600 tasks selected')).toBeInTheDocument();
+    expect(screen.getByText(tableCount('600 selected'))).toBeInTheDocument();
 
     click('Assign');
     const picker = within(await screen.findByRole('dialog', { name: 'Assign Driver' }));
@@ -303,7 +314,7 @@ describe('away from the page', () => {
     const { client, show } = renderPage();
     await screen.findByText(no(1));
     click('Load more');
-    await screen.findByText('600 Tasks');
+    await screen.findByText(tableCount('600 tasks'));
     show(false);
     list.mockClear();
 
@@ -312,8 +323,8 @@ describe('away from the page', () => {
     expect(list).not.toHaveBeenCalled();
 
     show(true);
-    expect(screen.getByText('600 Tasks')).toBeInTheDocument();
-    expect(await screen.findByText('601 Tasks')).toBeInTheDocument();
+    expect(screen.getByText(tableCount('600 tasks'))).toBeInTheDocument();
+    expect(await screen.findByText(tableCount('601 tasks'))).toBeInTheDocument();
     expect(pagesAsked()).toEqual([1, 2]);
   });
 });

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   EMPTY_FILTERS,
   driversWithLoad,
+  isLate,
   itemsGrandTotal,
   matchDate,
   presetRange,
@@ -9,8 +10,9 @@ import {
   visibleRows,
 } from '@/domain/derive';
 import { mainNumber } from '@/domain/format';
+import type { TaskTab } from '@/domain/status';
 import { makeTask } from '@/test/factory';
-import type { TaskItem } from '@/domain/types';
+import type { Task, TaskItem } from '@/domain/types';
 
 const item = (o: Partial<TaskItem>): TaskItem => ({
   id: 'i',
@@ -26,18 +28,37 @@ const item = (o: Partial<TaskItem>): TaskItem => ({
 });
 
 describe('visibleRows', () => {
-  it('shows every order in one list, narrowed only by the filters', () => {
+  it('shows each tab its own orders, and a new one in Active as well', () => {
+    const tasks = [
+      makeTask({ id: 'fresh', status: 'UNASSIGNED', isNew: true }),
+      makeTask({ id: 'returned', status: 'UNASSIGNED', isNew: false }),
+      makeTask({ id: 'assigned', status: 'ASSIGNED' }),
+      // Assigned on this screen a moment ago, and the server's answer is not here yet.
+      makeTask({ id: 'justAssigned', status: 'ASSIGNED', isNew: true }),
+      makeTask({ id: 'moving', status: 'EN_ROUTE_TO_DELIVERY' }),
+      makeTask({ id: 'done', status: 'DELIVERED' }),
+      makeTask({ id: 'failed', status: 'FAILED' }),
+      makeTask({ id: 'cancelled', status: 'CANCELLED' }),
+      makeTask({ id: 'later', status: 'A_LATER_STATUS' as never }),
+    ];
+    const inTab = (tab: TaskTab) => visibleRows(tasks, { ...EMPTY_FILTERS, tab }).map((t) => t.id);
+    expect(inTab('active')).toEqual(['fresh', 'returned', 'assigned', 'justAssigned', 'moving', 'later']);
+    expect(inTab('new')).toEqual(['fresh']);
+    expect(inTab('completed')).toEqual(['done']);
+    expect(inTab('failed')).toEqual(['failed']);
+    expect(inTab('cancelled')).toEqual(['cancelled']);
+  });
+
+  it('narrows a tab by the filters', () => {
     const tasks = [
       makeTask({ id: 'a', status: 'ASSIGNED', recipient: 'Alice' }),
-      makeTask({ id: 'b', status: 'DELIVERED', recipient: 'Bob' }),
+      makeTask({ id: 'b', status: 'AT_PICKUP', recipient: 'Bob' }),
     ];
-    // Delivered and undelivered side by side: there is no status tab any more.
     expect(visibleRows(tasks, EMPTY_FILTERS).map((t) => t.id)).toEqual(['a', 'b']);
-    // The Status filter does what the Delivered tab used to.
-    expect(visibleRows(tasks, { ...EMPTY_FILTERS, fStatus: ['DELIVERED'] }).map((t) => t.id)).toEqual(['b']);
+    expect(visibleRows(tasks, { ...EMPTY_FILTERS, fStatus: ['AT_PICKUP'] }).map((t) => t.id)).toEqual(['b']);
     expect(visibleRows(tasks, { ...EMPTY_FILTERS, tableQ: 'alice' }).map((t) => t.id)).toEqual(['a']);
     expect(
-      visibleRows(tasks, { ...EMPTY_FILTERS, fStatus: ['DELIVERED'], tableQ: 'alice' }).map((t) => t.id),
+      visibleRows(tasks, { ...EMPTY_FILTERS, fStatus: ['AT_PICKUP'], tableQ: 'alice' }).map((t) => t.id),
     ).toEqual([]);
   });
 
@@ -128,5 +149,37 @@ describe('driversWithLoad', () => {
     );
     expect(loads.find((d) => d.name === 'A')?.load).toBe(2);
     expect(loads.find((d) => d.name === 'B')?.load).toBe(1);
+  });
+});
+
+describe('isLate', () => {
+  const now = new Date(2026, 11, 30, 12, 0);
+  const late = (deliverBeforeFull: string, status: Task['status'] = 'ASSIGNED') =>
+    isLate(makeTask({ deliverBeforeFull, status }), now);
+
+  it('is past its delivery time, by the business clock', () => {
+    expect(late('2026-12-30 11:59 AM')).toBe(true);
+    expect(late('2026-12-30 12:00 PM')).toBe(false);
+    expect(late('2026-12-29 11:00 PM')).toBe(true);
+    expect(late('2027-01-01 8:00 AM')).toBe(false);
+  });
+
+  it('is never an order that is over, or one without a delivery time', () => {
+    for (const s of ['DELIVERED', 'FAILED', 'CANCELLED'] as const) expect(late('2026-12-29 9:00 AM', s)).toBe(false);
+    expect(late('')).toBe(false);
+  });
+});
+
+describe('sorting by our number', () => {
+  it('leaves the orders that go by it at the end, both ways', () => {
+    const tasks = [
+      makeTask({ id: 'blank', orderNo: 'A-1', externalId: '' }),
+      makeTask({ id: 'ten', orderNo: 'A-10', externalId: 'PO-1' }),
+      makeTask({ id: 'nine', orderNo: 'A-9', externalId: 'PO-2' }),
+    ];
+    const ids = (sortDir: 'asc' | 'desc') =>
+      visibleRows(tasks, { ...EMPTY_FILTERS, sortKey: 'ourNo', sortDir }).map((t) => t.id);
+    expect(ids('asc')).toEqual(['nine', 'ten', 'blank']);
+    expect(ids('desc')).toEqual(['ten', 'nine', 'blank']);
   });
 });

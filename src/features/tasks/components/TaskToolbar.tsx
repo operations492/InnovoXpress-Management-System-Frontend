@@ -18,7 +18,6 @@ export interface ToolbarActions {
   onNewTask: () => void;
   onAssign: () => void;
   onRoute: () => void;
-  onUnassign: () => void;
   onChangeStatus: () => void;
   onTableSettings: () => void;
   onEditFirst: () => void;
@@ -26,6 +25,7 @@ export interface ToolbarActions {
 }
 
 interface TaskToolbarProps {
+  phone: boolean;
   selectedCount: number;
   totals: RowTotals;
   tableQ: string;
@@ -45,7 +45,15 @@ function GroupIcon({ name, title, onClick }: { name: IconName; title: string; on
   );
 }
 
-export function TaskToolbar({
+export function TaskToolbar({ phone, ...bar }: TaskToolbarProps) {
+  return phone ? <PhoneToolbar {...bar} /> : <DeskToolbar {...bar} />;
+}
+
+/**
+ * One row that is always there: with nothing selected its actions are only switched off,
+ * so ticking an order never moves the table under the mouse.
+ */
+function DeskToolbar({
   selectedCount,
   totals,
   tableQ,
@@ -54,7 +62,78 @@ export function TaskToolbar({
   opsFilter,
   onOpsFilterChange,
   older,
-}: TaskToolbarProps) {
+}: Omit<TaskToolbarProps, 'phone'>) {
+  const bulk: [IconName, string, () => void][] = [
+    ['user', 'Assign', actions.onAssign],
+    ['navigation', 'Assign & route', actions.onRoute],
+    ['refresh', 'Change status', actions.onChangeStatus],
+  ];
+  return (
+    <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-1">
+      <div className="-ml-2 flex flex-wrap items-center gap-1">
+        {bulk.map(([icon, label, onClick]) => (
+          <Button
+            key={label}
+            variant="ghost"
+            disabled={selectedCount === 0}
+            className="gap-2 rounded-[6px] px-2"
+            leadingIcon={<Icon name={icon} size={16} />}
+            onClick={onClick}
+          >
+            {label}
+          </Button>
+        ))}
+        {older}
+      </div>
+
+      <div className="flex items-center gap-4">
+        <span className="flex min-w-[116px] items-center justify-end gap-1 text-sm whitespace-nowrap text-body tabular-nums">
+          <span>
+            <b className="font-semibold text-foreground">{selectedCount || totals.count}</b>{' '}
+            {selectedCount > 0 ? 'selected' : totals.count === 1 ? 'task' : 'tasks'}
+          </span>
+          {selectedCount > 0 && (
+            <IconButton size="sm" title="Clear selection" className="-mr-1.5" onClick={actions.onClearSelection}>
+              <Icon name="x" size={16} />
+            </IconButton>
+          )}
+        </span>
+        <Select
+          aria-label="Ops Log filter"
+          title="Filter by Ops Log"
+          className="h-8 rounded-[6px] shadow-none"
+          style={{ width: 164 }}
+          value={opsFilter}
+          options={OPS_FILTER_OPTIONS}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (isOpsFilter(v)) onOpsFilterChange(v);
+          }}
+        />
+        <Input
+          icon={<Icon name="search" size={16} />}
+          placeholder="Search in table"
+          className="h-8 rounded-[6px]"
+          style={{ width: 200 }}
+          value={tableQ}
+          onChange={(e) => onTableQ(e.target.value)}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** A phone has room for the bulk actions only while something is selected. */
+function PhoneToolbar({
+  selectedCount,
+  totals,
+  tableQ,
+  onTableQ,
+  actions,
+  opsFilter,
+  onOpsFilterChange,
+  older,
+}: Omit<TaskToolbarProps, 'phone'>) {
   if (selectedCount > 0) {
     return (
       <div className="flex flex-wrap items-center gap-3 border-b bg-muted px-3 py-2 sm:px-4">
@@ -68,9 +147,6 @@ export function TaskToolbar({
           onClick={actions.onRoute}
         >
           Assign & route
-        </Button>
-        <Button size="sm" variant="utility" leadingIcon={<Icon name="x" size={15} />} onClick={actions.onUnassign}>
-          Unassign
         </Button>
         <Button
           size="sm"

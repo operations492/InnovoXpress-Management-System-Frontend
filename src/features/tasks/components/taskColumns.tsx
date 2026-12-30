@@ -1,21 +1,25 @@
 /**
- * Column definitions for the task table. Each special cell is its OWN click target
- * (the prototype's distinct interactions): the destination opens View, the driver
- * cell opens Assign, the status chip opens Change Status, the pencil opens the Task
- * Card, and the ▾ menu offers View / Ops Log / Change Status. There is no Delete: the backend
- * has no order delete, by design.
+ * The cells of the orders table, and the pieces the phone's cards share with it. Each
+ * special cell is its OWN click target: the number and the destination open View, the
+ * driver cell opens Assign, the status badge opens Change Status, the pencil opens the
+ * Task Card, and the arrow menu offers View / Ops Log / Change Status. There is no
+ * Delete: the backend has no order delete, by design.
  */
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { Icon, IconButton, Popover, StatusChip } from '@/ui';
-import type { ColumnDef } from '@/ui';
+import { Icon, IconButton, Popover } from '@/ui';
+import type { IconName } from '@/ui';
 import { cn } from '@/lib/utils';
-import { dash, mainNumber, secondNumber } from '@/domain/format';
+import { dash, secondNumber } from '@/domain/format';
 import type { OrderNumbers } from '@/domain/format';
 import { formatInZone } from '@/domain/businessTime';
+import { isLate } from '@/domain/derive';
+import { statusLabel } from '@/domain/status';
 import type { Task } from '@/domain/types';
+import { cellText } from '../columnFilters';
 import { COLUMNS } from '../tasks.types';
-import { NoProofChip } from './NoProofChip';
+import type { ColumnMeta } from '../tasks.types';
+import { lacksProof } from './NoProofChip';
 
 export interface ColumnHandlers {
   onView: (id: string) => void;
@@ -30,66 +34,6 @@ export interface ColumnHandlers {
   onOpenOpsLog?: (task: Task) => void;
   /** Opens the order view on its Chat tab. */
   onOpenChat: (task: Task) => void;
-}
-
-const TEXT_ACCESSOR: Record<string, (t: Task) => string> = {
-  serviceLevel: (t) => t.serviceLevel,
-  destCity: (t) => t.destCity,
-  qty: (t) => String(t.qty),
-  recipient: (t) => t.recipient,
-  description: (t) => t.description,
-  deliverBefore: (t) => t.deliverBefore,
-  createdTime: (t) => t.createdTime,
-  type: (t) => t.type,
-  dispatchAddress: (t) => t.dispatchAddress,
-  requester: (t) => t.requester,
-  requesterPhone: (t) => t.requesterPhone,
-  destNotes: (t) => t.destNotes,
-  recipientPhone: (t) => t.recipientPhone,
-  recipientEmail: (t) => t.recipientEmail,
-  pickupAfter: (t) => t.pickupAfter,
-  priority: (t) => t.priority,
-  merchant: (t) => t.merchant,
-  externalId: (t) => t.externalId,
-  taskId: (t) => t.id,
-};
-
-function SortableHeader({
-  label,
-  active,
-  dir,
-  onSort,
-}: {
-  label: string;
-  active: boolean;
-  dir: 'asc' | 'desc';
-  onSort: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className="ix-reset-btn t-table-head inline-flex items-center gap-1 text-foreground"
-      onClick={onSort}
-    >
-      {label}
-      <span className={cn('text-[10px]', active ? 'text-foreground' : 'text-muted-foreground')}>
-        {active ? (dir === 'asc' ? '▲' : '▼') : '↕'}
-      </span>
-    </button>
-  );
-}
-
-function DestCell({ task, onView }: { task: Task; onView: (id: string) => void }) {
-  return (
-    <button
-      type="button"
-      className="ix-reset-btn ix-dest ix-clip block max-w-[230px]"
-      title={task.dest}
-      onClick={() => onView(task.id)}
-    >
-      {dash(task.dest)}
-    </button>
-  );
 }
 
 export function DriverCell({ task, onAssign }: { task: Task; onAssign: (id: string) => void }) {
@@ -127,13 +71,29 @@ function MenuItem({
   );
 }
 
-export function RowActions({ task, h }: { task: Task; h: ColumnHandlers }) {
+export function RowActions({
+  task,
+  h,
+  outlined = false,
+}: {
+  task: Task;
+  h: ColumnHandlers;
+  /** The table's look: one small outlined button in two halves. */
+  outlined?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
+  const half = outlined ? 'pointer-coarse:min-w-0 pointer-coarse:min-h-0 rounded-none' : undefined;
   return (
-    <div className="inline-flex items-center justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
-      <IconButton size="sm" title="Edit task" onClick={() => h.onEdit(task.id)}>
-        <Icon name="pencil" size={15} />
+    <div
+      className={cn(
+        'inline-flex items-center justify-end',
+        outlined ? 'overflow-hidden rounded-[6px] border border-input bg-card align-middle' : 'gap-0.5',
+      )}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <IconButton size="sm" title="Edit task" className={half} onClick={() => h.onEdit(task.id)}>
+        <Icon name="pencil" size={outlined ? 16 : 15} />
       </IconButton>
       <Popover
         open={open}
@@ -141,8 +101,14 @@ export function RowActions({ task, h }: { task: Task; h: ColumnHandlers }) {
         align="right"
         width={180}
         trigger={
-          <IconButton size="sm" title="More" active={open} onClick={() => setOpen((o) => !o)}>
-            <span className="text-xs">▾</span>
+          <IconButton
+            size="sm"
+            title="More"
+            active={open}
+            className={outlined ? cn(half, 'w-6 border-l border-l-input') : undefined}
+            onClick={() => setOpen((o) => !o)}
+          >
+            {outlined ? <Icon name="chevronDown" size={16} /> : <span className="text-xs">▾</span>}
           </IconButton>
         }
       >
@@ -209,47 +175,16 @@ const TAG = 'shrink-0 rounded px-1.5 py-0.5 text-[9.5px] font-bold uppercase lea
 const opsTime = (iso: string) =>
   formatInZone(iso, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }, 'en-US');
 
-/**
- * The Ops Log flags a row carries: a grey note count, a red CANCELLED while a
- * customer cancellation stands, and an amber Action while any note awaits one.
- * Retracted notes are already excluded by the server. Renders nothing for an
- * order with no notes.
- */
-export function OpsLogBadges({ task }: { task: Task }) {
-  const log = task.opsLog;
-  if (!log || (log.count === 0 && !log.cancellation && log.openActions === 0)) return null;
-  const countTitle =
-    `${log.count} ${log.count === 1 ? 'note' : 'notes'}` +
-    (log.lastAt ? ` · last by ${log.lastByName ?? 'unknown'} at ${opsTime(log.lastAt)}` : '');
-  return (
-    <>
-      {log.count > 0 && (
-        <span title={countTitle} className={cn(TAG, 'bg-muted text-muted-foreground')}>
-          {log.count}
-        </span>
-      )}
-      {log.cancellation && (
-        <span
-          title={`Cancelled by customer · ${opsTime(log.cancellation.at)} · ${log.cancellation.byName}`}
-          className={cn(TAG, 'bg-danger text-white')}
-        >
-          Cancelled
-        </span>
-      )}
-      {log.openActions > 0 && (
-        <span
-          title={`${log.openActions} open ${log.openActions === 1 ? 'action' : 'actions'} in the Ops Log`}
-          className={cn(TAG, 'bg-warning text-white')}
-        >
-          Action
-        </span>
-      )}
-    </>
-  );
-}
-
-/** The driver's messages that no operator has read yet; opens the order's chat. */
-export function ChatBadge({ task, onOpen }: { task: Task; onOpen: (task: Task) => void }) {
+/** The driver's messages that no operator has read yet; opens the order's chat. `quiet`: the table's look. */
+export function ChatBadge({
+  task,
+  onOpen,
+  quiet = false,
+}: {
+  task: Task;
+  onOpen: (task: Task) => void;
+  quiet?: boolean;
+}) {
   const n = task.chatUnread ?? 0;
   if (n === 0) return null;
   const label = `${n} unread ${n === 1 ? 'message' : 'messages'} from the driver`;
@@ -258,10 +193,14 @@ export function ChatBadge({ task, onOpen }: { task: Task; onOpen: (task: Task) =
       type="button"
       title={label}
       aria-label={label}
-      className={cn(TAG, 'inline-flex cursor-pointer items-center gap-1 bg-primary text-white')}
+      className={
+        quiet
+          ? 'inline-flex shrink-0 cursor-pointer items-center gap-[3px] text-xs font-medium text-primary'
+          : cn(TAG, 'inline-flex cursor-pointer items-center gap-1 bg-primary text-white')
+      }
       onClick={() => onOpen(task)}
     >
-      <Icon name="message" size={10} />
+      <Icon name="message" size={quiet ? 14 : 10} />
       {n > 99 ? '99+' : n}
     </button>
   );
@@ -278,101 +217,177 @@ export function PriorityChip({ priority }: { priority: Task['priority'] }) {
   return <span className="text-muted-foreground">Normal</span>;
 }
 
-export function buildColumns(visibleKeys: string[], h: ColumnHandlers): ColumnDef<Task>[] {
-  // The HIGH tag rides on whichever identifying column leads: the order
-  // number by default, the destination when the order number is hidden.
-  const tagOn = visibleKeys.includes('orderNo') ? 'orderNo' : 'dest';
-  const cols: ColumnDef<Task>[] = visibleKeys.map((key) => {
-    const meta = COLUMNS.find((c) => c.key === key);
-    const header = (
-      <SortableHeader
-        label={meta?.label ?? key}
-        active={h.sortKey === key}
-        dir={h.sortDir}
-        onSort={() => h.onSort(key)}
+/* ------------------------------------------------------------- the table only */
+
+const MARK_TONE = { red: 'text-danger', amber: 'text-warning', quiet: 'text-muted-foreground' };
+
+/** A small sign after an order's number. The words are in its tooltip. */
+function Mark({
+  icon,
+  tone,
+  label,
+  count,
+}: {
+  icon: IconName;
+  tone: keyof typeof MARK_TONE;
+  label: string;
+  count?: number;
+}) {
+  return (
+    <span
+      role="img"
+      title={label}
+      aria-label={label}
+      className={cn('inline-flex shrink-0 items-center gap-[3px] text-xs font-medium', MARK_TONE[tone])}
+    >
+      <Icon name={icon} size={14} />
+      {count}
+    </span>
+  );
+}
+
+const some = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+
+/**
+ * What an operator must know about an order before opening it: late, cancelled by the
+ * customer, an open action in the Ops Log, delivered without a proof, unread messages
+ * from the driver, and its notes. Nothing for an order with none of these.
+ */
+function RowMarks({ task, now, h }: { task: Task; now: Date; h: ColumnHandlers }) {
+  const log = task.opsLog;
+  const notes = log?.count
+    ? some(log.count, 'note') + (log.lastAt ? ` · last by ${log.lastByName ?? 'unknown'} at ${opsTime(log.lastAt)}` : '')
+    : '';
+  return (
+    <>
+      {isLate(task, now) && (
+        <Mark icon="clock" tone="red" label={`Late: it had to be delivered by ${task.deliverBefore}`} />
+      )}
+      {log?.cancellation && (
+        <Mark
+          icon="ban"
+          tone="red"
+          label={`Cancelled by customer · ${opsTime(log.cancellation.at)} · ${log.cancellation.byName}`}
+        />
+      )}
+      {!!log?.openActions && (
+        <Mark
+          icon="flag"
+          tone="amber"
+          label={`${some(log.openActions, 'open action')} in the Ops Log${notes && ` · ${notes}`}`}
+        />
+      )}
+      {lacksProof(task) && (
+        <Mark icon="camera" tone="amber" label="No proof: marked delivered by dispatch, without a delivery proof" />
+      )}
+      <ChatBadge task={task} onOpen={h.onOpenChat} quiet />
+      {notes && !log?.openActions && <Mark icon="note" tone="quiet" label={notes} count={log?.count} />}
+    </>
+  );
+}
+
+/** The loudest thing in a row, and the same size in every one. Its colour is the row's. */
+function StatusBadge({ task, onChangeStatus }: { task: Task; onChangeStatus: (id: string) => void }) {
+  return (
+    <button
+      type="button"
+      title="Change status"
+      className="inline-flex h-[22px] w-full max-w-[130px] cursor-pointer items-center justify-center rounded-[4px] bg-[color-mix(in_srgb,var(--row-status)_76%,var(--color-foreground))] align-middle text-xs leading-none font-medium text-white hover:bg-[color-mix(in_srgb,var(--row-status)_68%,var(--color-foreground))]"
+      onClick={() => onChangeStatus(task.id)}
+    >
+      {statusLabel(task.status)}
+    </button>
+  );
+}
+
+/** Without a driver there is only the icon, so it is never read as a name. */
+function TableDriver({ task, onAssign }: { task: Task; onAssign: (id: string) => void }) {
+  const assigned = task.driverAssigned && !!task.driver;
+  return (
+    <button
+      type="button"
+      title={assigned ? task.driver : 'Assign driver'}
+      aria-label={assigned ? undefined : 'Assign driver'}
+      className="group/driver flex h-8 max-w-full cursor-pointer items-center gap-2"
+      onClick={() => onAssign(task.id)}
+    >
+      <Icon
+        name={assigned ? 'user' : 'userPlus'}
+        size={16}
+        className={cn('shrink-0', assigned ? 'text-muted-foreground' : 'text-primary')}
       />
-    );
-    const base = { key, header, width: meta?.width, align: meta?.align };
+      {assigned ? (
+        <span className="truncate group-hover/driver:underline">{task.driver}</span>
+      ) : (
+        <span className="hidden font-medium text-primary group-hover/driver:inline group-focus-visible/driver:inline">
+          Assign
+        </span>
+      )}
+    </button>
+  );
+}
 
-    if (key === 'dest')
-      return {
-        ...base,
-        render: (t: Task) =>
-          tagOn === 'dest' ? (
-            <span className="flex items-center gap-1.5">
-              {t.priority === 'High' && <HighTag />}
-              <DestCell task={t} onView={h.onView} />
-              <OpsLogBadges task={t} />
-              <ChatBadge task={t} onOpen={h.onOpenChat} />
-            </span>
-          ) : (
-            <DestCell task={t} onView={h.onView} />
-          ),
-      };
-    if (key === 'priority')
-      return { ...base, render: (t: Task) => <PriorityChip priority={t.priority} /> };
-    // The order number leads the default layout, so it opens View the way the
-    // destination address did when that column led.
-    if (key === 'orderNo')
-      return {
-        ...base,
-        render: (t: Task) => (
-          <span className="flex items-center gap-1.5">
-            {t.priority === 'High' && <HighTag />}
-            <span className="min-w-0">
-              <button
-                type="button"
-                className="ix-reset-btn ix-dest ix-clip block max-w-[160px]"
-                title={mainNumber(t)}
-                onClick={() => h.onView(t.id)}
-              >
-                {dash(mainNumber(t))}
-              </button>
-              <SecondNumber order={t} />
-            </span>
-            <OpsLogBadges task={t} />
-            <ChatBadge task={t} onOpen={h.onOpenChat} />
-          </span>
-        ),
-      };
-    if (key === 'driver')
-      return { ...base, render: (t: Task) => <DriverCell task={t} onAssign={h.onAssign} /> };
-    if (key === 'status')
-      return {
-        ...base,
-        render: (t: Task) => (
-          <span className="inline-flex flex-wrap items-center gap-1">
-            <StatusChip status={t.status} onClick={() => h.onChangeStatus(t.id)} />
-            <NoProofChip task={t} />
-          </span>
-        ),
-      };
+const HIGH_BADGE = (
+  <span className="inline-block h-5 shrink-0 rounded-[4px] bg-danger/[0.14] px-2 text-xs leading-5 font-semibold text-[color-mix(in_srgb,var(--status-danger)_80%,var(--color-foreground))]">
+    HIGH
+  </span>
+);
 
-    const accessor = TEXT_ACCESSOR[key];
-    return {
-      ...base,
-      render: (t: Task) => {
-        const value = accessor ? accessor(t) : '';
-        return (
-          <span className="ix-clip block" style={{ maxWidth: meta?.width ?? 180 }} title={value}>
-            {dash(value)}
-          </span>
-        );
+export interface TableColumn extends ColumnMeta {
+  /** The full text, for a cell that may be cut off. */
+  title?: (t: Task) => string;
+  render: (t: Task) => ReactNode;
+}
+
+/** The columns on screen. `now` decides which orders are late. */
+export function buildColumns(visibleKeys: string[], h: ColumnHandlers, now: Date): TableColumn[] {
+  // The marks ride on whichever identifying column leads: the number by default, the
+  // destination when the number is hidden. Priority too, if its own column is hidden.
+  const leads = visibleKeys.includes('orderNo') ? 'orderNo' : 'dest';
+  const highInLead = !visibleKeys.includes('priority');
+
+  const opens = (key: 'orderNo' | 'dest') => (t: Task) => (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <button
+        type="button"
+        title={cellText(t, key)}
+        className={cn('cursor-pointer truncate text-left hover:underline', key === 'orderNo' && 'font-medium')}
+        onClick={() => h.onView(t.id)}
+      >
+        {dash(cellText(t, key))}
+      </button>
+      {key === leads && (
+        <>
+          {highInLead && t.priority === 'High' && HIGH_BADGE}
+          <RowMarks task={t} now={now} h={h} />
+        </>
+      )}
+    </span>
+  );
+
+  const special: Record<string, (t: Task) => ReactNode> = {
+    orderNo: opens('orderNo'),
+    dest: opens('dest'),
+    status: (t) => <StatusBadge task={t} onChangeStatus={h.onChangeStatus} />,
+    driver: (t) => <TableDriver task={t} onAssign={h.onAssign} />,
+    priority: (t) =>
+      t.priority === 'High' ? (
+        HIGH_BADGE
+      ) : (
+        <span className={t.priority === 'Low' ? 'text-muted-foreground' : undefined}>{t.priority}</span>
+      ),
+  };
+
+  return visibleKeys.flatMap((key) => {
+    const meta = COLUMNS.find((c) => c.key === key);
+    if (!meta) return [];
+    if (special[key]) return [{ ...meta, render: special[key] }];
+    return [
+      {
+        ...meta,
+        title: (t: Task) => cellText(t, key),
+        render: (t: Task) => cellText(t, key) || <span className="text-muted-foreground">–</span>,
       },
-    };
+    ];
   });
-
-  cols.push({
-    key: '__actions',
-    width: 92,
-    align: 'right',
-    header: (
-      <IconButton accent title="Table settings" onClick={h.onOpenTableSettings}>
-        <Icon name="columns" size={16} />
-      </IconButton>
-    ),
-    render: (t: Task) => <RowActions task={t} h={h} />,
-  });
-
-  return cols;
 }

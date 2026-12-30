@@ -377,18 +377,21 @@ export function Select({ icon, options, placeholder, className, style, ...rest }
 type InputChange = Parameters<ChangeEventHandler<HTMLInputElement>>[0];
 
 export interface CheckboxProps {
-  checked?: boolean;
+  checked?: boolean | 'indeterminate';
   disabled?: boolean;
   label?: ReactNode;
+  /** What it ticks, when no label says so. */
+  'aria-label'?: string;
   onChange?: ChangeEventHandler<HTMLInputElement>;
   style?: CSSProperties;
 }
-export function Checkbox({ checked, disabled, label, onChange, style }: CheckboxProps) {
+export function Checkbox({ checked, disabled, label, onChange, style, 'aria-label': ariaLabel }: CheckboxProps) {
   return (
     <label className="inline-flex cursor-pointer items-center gap-2 text-sm pointer-coarse:min-h-9" style={style}>
       <ShCheckbox
         checked={checked}
         disabled={disabled}
+        aria-label={ariaLabel}
         onCheckedChange={(v) => onChange?.({ target: { checked: v === true } } as unknown as InputChange)}
       />
       {label && <span>{label}</span>}
@@ -428,18 +431,30 @@ export interface TabsProps {
   style?: CSSProperties;
   /** Onto a second line where there is no room, instead of past the edge. */
   wrap?: boolean;
+  /** Plain words, the open one underlined: the tabs are the page's heading. For a row 56px high with a line under it. */
+  underline?: boolean;
 }
-export function Tabs({ items, value, onChange, style, wrap }: TabsProps) {
+export function Tabs({ items, value, onChange, style, wrap, underline }: TabsProps) {
   return (
     <ShTabs value={value} onValueChange={onChange} style={style}>
-      <TabsList className={wrap ? 'h-auto! flex-wrap' : undefined}>
+      <TabsList
+        variant={underline ? 'line' : 'default'}
+        className={cn(wrap && 'h-auto! flex-wrap', underline && 'gap-6 p-0 group-data-horizontal/tabs:h-14')}
+      >
         {items.map((it) => {
           const v = typeof it === 'string' ? it : it.value;
           const label = typeof it === 'string' ? it : it.label;
           const icon = typeof it === 'string' ? null : it.icon;
           const count = typeof it === 'string' ? undefined : it.count;
           return (
-            <TabsTrigger key={v} value={v}>
+            <TabsTrigger
+              key={v}
+              value={v}
+              className={cn(
+                underline &&
+                  'h-full flex-none rounded-none px-0 text-body after:bg-primary data-active:font-semibold group-data-horizontal/tabs:after:bottom-[-1px] group-data-horizontal/tabs:after:h-[3px]',
+              )}
+            >
               {icon}
               {label}
               {count != null && <span className="ml-1 rounded-full bg-muted px-1.5 font-mono text-[10px]">{count}</span>}

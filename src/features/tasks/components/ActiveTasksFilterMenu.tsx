@@ -1,9 +1,12 @@
 import { useState } from 'react';
 import { Button, Checkbox, Icon, Popover } from '@/ui';
 import { FILTER_STATUS_KEYS, FILTER_STATUS_LABELS } from '@/domain/status';
+import type { TaskStatus } from '@/domain/status';
 import { useDrivers } from '../hooks/useDrivers';
 
 interface ActiveTasksFilterMenuProps {
+  /** The statuses to choose from: all of them, or those of the open tab. One is no choice, and is not shown. */
+  statuses?: readonly TaskStatus[];
   fStatus: string[];
   fType: string[];
   fDriver: string[];
@@ -24,6 +27,7 @@ function ColumnHead({ children }: { children: React.ReactNode }) {
 }
 
 export function ActiveTasksFilterMenu({
+  statuses = FILTER_STATUS_KEYS,
   fStatus,
   fType,
   fDriver,
@@ -56,19 +60,21 @@ export function ActiveTasksFilterMenu({
     >
       <div className="p-4">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div>
-            <ColumnHead>Task Status</ColumnHead>
-            <div className="flex flex-col gap-1.5">
-              {FILTER_STATUS_KEYS.map((s) => (
-                <Checkbox
-                  key={s}
-                  label={FILTER_STATUS_LABELS[s]}
-                  checked={fStatus.includes(s)}
-                  onChange={() => onStatus(toggle(fStatus, s))}
-                />
-              ))}
+          {statuses.length > 1 && (
+            <div>
+              <ColumnHead>Task Status</ColumnHead>
+              <div className="flex flex-col gap-1.5">
+                {statuses.map((s) => (
+                  <Checkbox
+                    key={s}
+                    label={FILTER_STATUS_LABELS[s]}
+                    checked={fStatus.includes(s)}
+                    onChange={() => onStatus(toggle(fStatus, s))}
+                  />
+                ))}
+              </div>
             </div>
-          </div>
+          )}
           <div>
             <ColumnHead>Task Type</ColumnHead>
             <div className="flex flex-col gap-1.5">

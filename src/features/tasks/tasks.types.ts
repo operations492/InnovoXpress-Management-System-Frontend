@@ -5,29 +5,38 @@ export interface ColumnMeta {
   key: string;
   label: string;
   default: boolean;
-  align?: 'left' | 'right' | 'center';
-  width?: number;
+  /** The header and the cells alike. Left unless said. */
+  align?: 'center';
+  width: number;
+  /** On a screen narrower than 1440px: just enough for its longest value. */
+  tight?: number;
 }
 
 /**
- * The full column registry — 8 default-visible + 19 hidden = 27. The prototype's
+ * The full column registry — 10 default-visible + 18 hidden = 28. The prototype's
  * fixture-only columns (team, buildings, COD / fee, route seq, template, completion
  * notes, failure reason) are gone: nothing on the server fills them. Order here is
  * the default order; Table Settings can reorder. Keys match `Task` fields so the
- * client-side sort can read them directly.
+ * client-side sort can read them directly; `ourNo` is the one that is worked out.
+ *
+ * Widths are shares: together the default ones fill a 1440px screen, and a wider
+ * screen spreads the rest over all of them. On a narrower screen the first column
+ * takes what the `tight` ones leave.
  */
 export const COLUMNS: ColumnMeta[] = [
   // Default visible
-  { key: 'orderNo', label: 'Consignment No', default: true, width: 170 },
-  { key: 'merchant', label: 'Merchant', default: true, width: 150 },
-  { key: 'status', label: 'Status', default: true, width: 130 },
+  { key: 'orderNo', label: 'Consignment No', default: true, width: 200 },
+  // Filled only for an order that goes by its External ID.
+  { key: 'ourNo', label: 'Our No', default: true, width: 165, tight: 160 },
+  { key: 'merchant', label: 'Merchant', default: true, width: 134, tight: 132 },
+  { key: 'status', label: 'Status', default: true, width: 140, tight: 132, align: 'center' },
   // Beside Status so a HIGH job is read in the same glance as where it is.
-  { key: 'priority', label: 'Priority', default: true, width: 90 },
-  { key: 'serviceLevel', label: 'Service Level', default: true, width: 140 },
-  { key: 'createdTime', label: 'Created Time', default: true, width: 140 },
-  { key: 'destCity', label: 'Destination City', default: true, width: 140 },
-  { key: 'qty', label: 'Qty', default: true, width: 70, align: 'right' },
-  { key: 'driver', label: 'Driver', default: true, width: 170 },
+  { key: 'priority', label: 'Priority', default: true, width: 78, tight: 77, align: 'center' },
+  { key: 'serviceLevel', label: 'Service Level', default: true, width: 116, tight: 114 },
+  { key: 'createdTime', label: 'Created Time', default: true, width: 122, tight: 121, align: 'center' },
+  { key: 'destCity', label: 'Destination City', default: true, width: 139, tight: 134 },
+  { key: 'qty', label: 'Qty', default: true, width: 52, tight: 50, align: 'center' },
+  { key: 'driver', label: 'Driver', default: true, width: 122, tight: 118 },
   // Default hidden
   { key: 'dest', label: 'Destination Address', default: false, width: 240 },
   { key: 'recipient', label: 'Recipient', default: false, width: 150 },
