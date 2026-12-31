@@ -117,12 +117,12 @@ export function JobDetailsTab({ line }: JobDetailsTabProps) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto px-[18px] pb-[18px] pt-4 text-[13px] leading-[1.45] text-[#45455C]">
+      <div className="min-h-0 flex-1 overflow-y-auto px-[18px] pb-[18px] pt-4 text-[13px] leading-[1.45] text-body">
         {detailQuery.isPending && (
           <p className="mb-3 text-[12.5px] text-muted-foreground">Loading job details…</p>
         )}
         {detailQuery.isError && (
-          <p className="mb-3 text-[12.5px] text-[#B91C1C]">
+          <p className="mb-3 text-[12.5px] text-tag-danger-text">
             Couldn't load this job's details: {detailQuery.error.message}
           </p>
         )}
@@ -187,7 +187,7 @@ export function JobDetailsTab({ line }: JobDetailsTabProps) {
           {podQuery.isPending ? (
             <p className="text-[12.5px] text-muted-foreground">Loading proof…</p>
           ) : podQuery.isError ? (
-            <p className="text-[12.5px] text-[#B91C1C]">
+            <p className="text-[12.5px] text-tag-danger-text">
               Couldn't load the proof: {podQuery.error.message}
             </p>
           ) : (
@@ -533,7 +533,7 @@ function TimelineBlock({ events }: { events: TimelineDto[] }) {
             {i < ordered.length - 1 && (
               <span
                 aria-hidden
-                className="absolute bottom-[-2px] left-2 top-3.5 w-0.5 bg-[#EEEEF6]"
+                className="absolute bottom-[-2px] left-2 top-3.5 w-0.5 bg-line-subtle"
               />
             )}
             <span
@@ -541,8 +541,8 @@ function TimelineBlock({ events }: { events: TimelineDto[] }) {
               className={cn(
                 'relative ml-[3px] mt-[3px] size-3 rounded-full border-2',
                 e.toStatus === 'DELIVERED'
-                  ? 'border-[#16A34A] bg-[#16A34A]'
-                  : 'border-primary bg-[#DEDCF7]',
+                  ? 'border-success bg-success'
+                  : 'border-primary bg-accent-line',
               )}
             />
             <div className="min-w-0">

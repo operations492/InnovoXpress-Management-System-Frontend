@@ -150,7 +150,7 @@ export function HighTag() {
   return (
     <span
       title="High priority"
-      className="shrink-0 rounded bg-danger px-1.5 py-0.5 text-[9.5px] font-bold uppercase leading-none tracking-wide text-white"
+      className="shrink-0 rounded bg-danger px-1.5 py-0.5 text-[9.5px] font-bold uppercase leading-none tracking-wide text-on-accent"
     >
       High
     </span>
@@ -196,7 +196,7 @@ export function ChatBadge({
       className={
         quiet
           ? 'inline-flex shrink-0 cursor-pointer items-center gap-[3px] text-xs font-medium text-primary'
-          : cn(TAG, 'inline-flex cursor-pointer items-center gap-1 bg-primary text-white')
+          : cn(TAG, 'inline-flex cursor-pointer items-center gap-1 bg-primary text-on-accent')
       }
       onClick={() => onOpen(task)}
     >
@@ -292,7 +292,7 @@ function StatusBadge({ task, onChangeStatus }: { task: Task; onChangeStatus: (id
     <button
       type="button"
       title="Change status"
-      className="inline-flex h-[22px] w-full max-w-[130px] cursor-pointer items-center justify-center rounded-[4px] bg-[color-mix(in_srgb,var(--row-status)_76%,var(--color-foreground))] align-middle text-xs leading-none font-medium text-white hover:bg-[color-mix(in_srgb,var(--row-status)_68%,var(--color-foreground))]"
+      className="inline-flex h-[22px] w-full max-w-[130px] cursor-pointer items-center justify-center rounded-[4px] bg-[color-mix(in_srgb,var(--row-status)_var(--pill-mix),var(--pill-base))] align-middle text-xs leading-none font-medium text-[color-mix(in_srgb,var(--row-status)_var(--pill-text),white)] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--row-status)_var(--pill-line),transparent)] hover:bg-[color-mix(in_srgb,var(--row-status)_var(--pill-mix-hover),var(--pill-base))]"
       onClick={() => onChangeStatus(task.id)}
     >
       {statusLabel(task.status)}
@@ -328,7 +328,7 @@ function TableDriver({ task, onAssign }: { task: Task; onAssign: (id: string) =>
 }
 
 const HIGH_BADGE = (
-  <span className="inline-block h-5 shrink-0 rounded-[4px] bg-danger/[0.14] px-2 text-xs leading-5 font-semibold text-[color-mix(in_srgb,var(--status-danger)_80%,var(--color-foreground))]">
+  <span className="inline-block h-5 shrink-0 rounded-[4px] bg-tag-late px-2 text-xs leading-5 font-semibold text-tag-late-text">
     HIGH
   </span>
 );

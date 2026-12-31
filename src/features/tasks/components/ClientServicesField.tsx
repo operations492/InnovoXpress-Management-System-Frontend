@@ -251,8 +251,8 @@ export function ClientServicesField({
                 className={cn(
                   'inline-flex h-[22px] items-center gap-1 rounded-full border pl-2.5 pr-1 text-xs font-semibold',
                   orphan
-                    ? 'border-amber-300 bg-amber-50 text-amber-800'
-                    : 'border-primary/25 bg-primary/10 text-primary',
+                    ? 'border-notice-warning-line-strong bg-notice-warning text-notice-warning-text'
+                    : 'border-primary/25 bg-accent-tint text-primary',
                 )}
               >
                 <span className="min-w-0 max-w-[180px] truncate">

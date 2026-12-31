@@ -100,7 +100,7 @@ export function ServiceZonesPage() {
             <div
               className={cn(
                 GRID,
-                'border-b bg-muted px-3 py-2.5 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground sm:px-4',
+                'border-b bg-table-strip px-3 py-2.5 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground sm:px-4',
               )}
             >
               <span>Zone list</span>

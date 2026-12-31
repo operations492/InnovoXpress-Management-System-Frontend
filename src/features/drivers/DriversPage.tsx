@@ -63,12 +63,12 @@ const TABLE_LOOK = cn(
   '[&_[data-slot=table-container]]:overflow-visible',
   '[&_table]:min-w-[1240px] [&_table]:table-fixed [&_table]:border-separate [&_table]:border-spacing-0',
   '[&_thead]:sticky [&_thead]:top-0 [&_thead]:z-[2]',
-  '[&_th]:h-9 [&_th]:bg-background [&_th]:px-1.5 [&_th]:font-semibold [&_th:first-child]:pl-4',
+  '[&_th]:h-9 [&_th]:bg-table-head [&_th]:px-1.5 [&_th]:font-semibold [&_th:first-child]:pl-4',
 );
 
 const rowLook = (d: Driver) =>
   cn(
-    'hover:bg-soft [&>td]:h-12 [&>td]:overflow-hidden [&>td]:border-b [&>td]:px-1.5 [&>td]:py-0',
+    'hover:bg-soft [&>td]:h-12 [&>td]:overflow-hidden [&>td]:border-b [&>td]:border-row-line [&>td]:px-1.5 [&>td]:py-0',
     '[&>td:first-child]:pl-4 [&>td:first-child]:shadow-[inset_4px_0_0_var(--row-status)]',
     '[&>td:last-child]:overflow-visible [&>td:last-child]:pr-0',
     d.active && d.onShift
@@ -115,7 +115,7 @@ function LoginText({ driver: d, narrow = false }: { driver: Driver; narrow?: boo
           title="Default password: still uses test1234"
           className={cn(
             TAG,
-            'bg-[color-mix(in_srgb,var(--status-warning)_12%,white)] text-[color-mix(in_srgb,var(--status-warning)_72%,var(--color-foreground))]',
+            'bg-[color-mix(in_srgb,var(--status-warning)_12%,var(--bg-panel))] text-[color-mix(in_srgb,var(--status-warning)_72%,var(--color-foreground))]',
           )}
         >
           <TriangleAlertIcon className="size-[13px]" />
@@ -132,7 +132,7 @@ function ShiftBadge({ driver: d }: { driver: Driver }) {
       className={cn(
         'inline-grid h-[22px] w-[84px] shrink-0 place-items-center rounded-[4px] align-middle text-xs font-medium',
         d.active && d.onShift
-          ? 'bg-[color-mix(in_srgb,var(--status-success)_76%,var(--color-foreground))] text-white'
+          ? 'bg-[color-mix(in_srgb,var(--status-success)_var(--pill-mix),var(--pill-base))] text-[color-mix(in_srgb,var(--status-success)_var(--pill-text),white)] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--status-success)_var(--pill-line),transparent)]'
           : 'bg-background text-body',
       )}
     >
@@ -423,8 +423,8 @@ export function DriversPage() {
               className={cn(
                 'inline-flex h-[30px] cursor-pointer items-center gap-[7px] rounded-[6px] border px-2.5 text-[13px] font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
                 defaultOnly
-                  ? 'border-transparent bg-[color-mix(in_srgb,var(--status-warning)_76%,var(--color-foreground))] text-white'
-                  : 'border-[color-mix(in_srgb,var(--status-warning)_40%,white)] bg-[color-mix(in_srgb,var(--status-warning)_8%,white)] text-[color-mix(in_srgb,var(--status-warning)_70%,var(--color-foreground))]',
+                  ? 'border-transparent bg-[color-mix(in_srgb,var(--status-warning)_var(--pill-mix),var(--pill-base))] text-[color-mix(in_srgb,var(--status-warning)_var(--pill-text),white)] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--status-warning)_var(--pill-line),transparent)]'
+                  : 'border-[color-mix(in_srgb,var(--status-warning)_40%,var(--bg-panel))] bg-[color-mix(in_srgb,var(--status-warning)_8%,var(--bg-panel))] text-[color-mix(in_srgb,var(--status-warning)_70%,var(--color-foreground))]',
               )}
             >
               <TriangleAlertIcon className="size-4" />

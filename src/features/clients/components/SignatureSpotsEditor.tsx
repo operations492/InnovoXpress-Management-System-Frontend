@@ -191,7 +191,7 @@ function SpotBox({
             e.stopPropagation();
             onDelete(field.id);
           }}
-          className="absolute -top-3 -right-3 flex size-6 items-center justify-center rounded-full bg-danger text-sm leading-none text-white shadow pointer-coarse:size-8"
+          className="absolute -top-3 -right-3 flex size-6 items-center justify-center rounded-full bg-danger text-sm leading-none text-on-accent shadow pointer-coarse:size-8"
         >
           ×
         </button>
@@ -335,7 +335,7 @@ export function SignatureSpotsEditor({
           if (el) pageRefs.current.set(page, el);
           else pageRefs.current.delete(page);
         }}
-        className="relative border border-hairline bg-canvas shadow-sm"
+        className="ix-light relative border border-hairline bg-canvas shadow-sm"
         onPointerDown={() => setSelected(null)}
       >
         {content}

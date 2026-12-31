@@ -285,7 +285,7 @@ export function CustomerPicker({
               }
             }}
             className={cn(
-              'flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 text-left text-sm text-foreground shadow-xs outline-none transition-colors',
+              'flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-field-fill px-3 text-left text-sm text-foreground shadow-xs outline-none transition-colors',
               'focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
               open && 'border-ring ring-[3px] ring-ring/50',
               invalid && 'border-destructive focus-visible:border-destructive',

@@ -10,8 +10,8 @@ type Day = DashboardDto['history'][number];
 const pick = (d: DashboardDto) => d.history;
 
 const SERIES = [
-  { key: 'created', label: 'Created', color: '#4B3FCF' },
-  { key: 'completed', label: 'Completed', color: '#16A34A' },
+  { key: 'created', label: 'Created', color: 'var(--chart-created)' },
+  { key: 'completed', label: 'Completed', color: 'var(--chart-completed)' },
 ] as const;
 
 export function HistoryCard() {
@@ -96,7 +96,7 @@ function Chart({ days }: { days: Day[] }) {
                 const line = days.map((d, i) => `${i ? 'L' : 'M'}${x(i)} ${y(d[s.key])}`).join('');
                 return (
                   <g key={s.key}>
-                    <path d={`${line}L${x(days.length - 1)} 100L${x(0)} 100Z`} fill={s.color} fillOpacity={0.1} />
+                    <path d={`${line}L${x(days.length - 1)} 100L${x(0)} 100Z`} fill={s.color} fillOpacity="var(--chart-area)" />
                     <path
                       d={line}
                       fill="none"

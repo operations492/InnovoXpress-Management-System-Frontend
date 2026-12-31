@@ -20,7 +20,7 @@ export const NUM = 'font-mono tabular-nums';
 /** The compact table the mockup calls "terms" (waiting, items, history). */
 export const T_TH =
   'border-b border-border px-2 py-1.5 text-left text-[11.5px] font-semibold whitespace-nowrap text-muted-foreground';
-export const T_TD = 'border-b border-[#EEEEF6] px-2 py-1.5 align-top text-[12.5px] text-foreground';
+export const T_TD = 'border-b border-line-subtle px-2 py-1.5 align-top text-[12.5px] text-foreground';
 
 /** Small uppercase mono heading over a block ("BILL TO", "WAITING", "ORDER"). */
 export function Label({ children, className }: { children: ReactNode; className?: string }) {
@@ -39,16 +39,16 @@ export function Label({ children, className }: { children: ReactNode; className?
 export type ChipTone = 'sky' | 'up' | 'down' | 'green' | 'amber' | 'same' | 'level' | 'danger';
 
 const CHIP: Record<ChipTone, string> = {
-  sky: 'bg-[#E0F2FE] text-[#075985]',
+  sky: 'bg-tag-info text-tag-info-text',
   /** Charged more than the rate card. */
-  up: 'bg-[#FEF3C7] text-[#92400E]',
+  up: 'bg-tag-warning text-tag-warning-text',
   /** Charged less than the rate card. */
-  down: 'bg-[#DCFCE7] text-[#166534]',
-  green: 'bg-[#DCFCE7] text-[#166534]',
-  amber: 'bg-[#FEF3C7] text-[#92400E]',
+  down: 'bg-tag-success text-tag-success-text',
+  green: 'bg-tag-success text-tag-success-text',
+  amber: 'bg-tag-warning text-tag-warning-text',
   same: 'bg-muted text-muted-foreground',
   level: 'bg-accent text-primary',
-  danger: 'bg-[#FEF2F2] text-[#B91C1C]',
+  danger: 'bg-tag-danger text-tag-danger-text',
 };
 
 export function Chip({
@@ -79,7 +79,7 @@ export function Chip({
 /** A count beside a heading or a tab ("Jobs on this invoice 3"). */
 export function CountChip({ children }: { children: ReactNode }) {
   return (
-    <span className="rounded-full border border-border bg-muted px-[7px] font-mono text-[11.5px] font-semibold text-[#45455C]">
+    <span className="rounded-full border border-border bg-muted px-[7px] font-mono text-[11.5px] font-semibold text-body">
       {children}
     </span>
   );

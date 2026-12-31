@@ -178,7 +178,7 @@ export function RateCardsPage() {
             <div
               className={cn(
                 GRID,
-                'border-b bg-muted px-3 py-2.5 sm:px-4 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground',
+                'border-b bg-table-strip px-3 py-2.5 sm:px-4 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground',
               )}
             >
               <span>Rate name</span>

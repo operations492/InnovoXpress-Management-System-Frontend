@@ -185,7 +185,7 @@ function LegCard({
         <span
           className={
             leg.leg === 'DELIVERY'
-              ? 'rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary'
+              ? 'rounded-full bg-accent-tint px-2.5 py-0.5 text-xs font-semibold text-primary'
               : 'rounded-full bg-muted px-2.5 py-0.5 text-xs font-semibold text-muted-foreground'
           }
         >
@@ -272,7 +272,7 @@ function LegDetails({ leg }: { leg: ProofLeg }) {
       <span className="font-mono text-[11px]">{scanLine(leg)}</span>
 
       {batchSize > 1 && (
-        <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+        <span className="rounded-full bg-accent-tint px-2 py-0.5 text-[11px] font-medium text-primary">
           {`Batch pickup · one signature for ${batchSize} orders`}
         </span>
       )}
@@ -336,7 +336,7 @@ function FileTile({
         title="Open full size"
         className={[
           'flex h-48 items-center justify-center overflow-hidden rounded-lg border border-border sm:h-40',
-          checkered ? 'bg-[repeating-conic-gradient(#f4f4f7_0_25%,#fff_0_50%)] bg-[length:16px_16px]' : 'bg-muted',
+          checkered ? 'bg-[repeating-conic-gradient(var(--paper-check)_0_25%,var(--paper)_0_50%)] bg-[length:16px_16px]' : 'bg-muted',
         ].join(' ')}
       >
         {broken ? (

@@ -1,0 +1,425 @@
+/*
+ * The console's colours, by the job they do. Every raw colour of the console lives in this file or in
+ * the other files of `styles/`; components only use the names.
+ *
+ * Two kinds of thing keep their own fixed colours, on purpose: what is drawn on the map (pins, route
+ * lines, zones, the traffic legend), and paper (printed quotes and rate cards, the sample document in
+ * the signature editor).
+ */
+/*
+ * Light. What lies on the map or on a sheet of paper has these values in both themes, because the
+ * map and the paper stay light: `ix-light` marks such a spot.
+ */
+:root,
+.leaflet-marker-pane,
+.leaflet-overlay-pane,
+.ix-light {
+  color-scheme: light;
+
+  /* Surfaces */
+  --bg-canvas: #EFEFF5; /* the page behind the panels */
+  --bg-panel: #FFFFFF; /* header, cards, tables */
+  --bg-overlay: #FFFFFF; /* menus, popovers, windows */
+  --bg-hover: #F5F5FB; /* hover, soft fills */
+  --bg-selected: #ECEBFB; /* indigo tint */
+  --bg-input: #FFFFFF; /* the small fields inside a table */
+  --bg-segment: #FFFFFF; /* the pressed half of a two-way switch */
+  --bg-unsaved: #FFFBEB; /* the "unsaved changes" bar */
+  --row-hover: #F8F8FC;
+  --row-selected: #F5F4FE;
+  --window-scrim: color-mix(in oklab, #000 10%, transparent);
+
+  /* Text */
+  --text-primary: #1A1A2E;
+  --text-secondary: #45455C;
+  --text-muted: #7A7A93;
+  --text-disabled: #ADADC2;
+  --text-on-accent: #FFFFFF;
+  --text-reason: #6D5A10; /* the reason typed under a changed price */
+
+  /* Lines */
+  --line-subtle: #EEEEF6;
+  --line-default: #E6E6F0;
+  --line-control: #D8D8E6;
+
+  /* Accent: our indigo */
+  --accent-fill: #4B3FCF;
+  --accent-fill-hover: #3D33B0;
+  --accent-fill-active: #332A94;
+  --accent-fill-disabled: #C9C5EC;
+  --accent-line: #DEDCF7;
+  --focus-ring: #4B3FCF;
+
+  /* Alerts: pop-ups, the bell and the Alert Centre */
+  --alert-critical: #DC2626;
+  --alert-critical-soft: #FBEBEA;
+  --alert-critical-text: #C6413B;
+  --alert-critical-icon: #DC2626;
+  --alert-warning: #D97706;
+  --alert-warning-soft: #FBF1DD;
+  --alert-warning-text: #B26A00;
+  --alert-warning-icon: #D97706;
+  --alert-done: #16A34A;
+  --alert-done-soft: #EAF7EE;
+  --alert-done-text: #15803D;
+  --shadow-segment: 0 1px 2px rgba(26,26,46,.14);
+  --shadow-toast: 0 12px 32px rgba(26,26,46,.16), 0 2px 6px rgba(26,26,46,.06);
+
+  /* Small tags: the invoice window */
+  --tag-info: #E0F2FE;
+  --tag-info-text: #075985;
+  --tag-warning: #FEF3C7;
+  --tag-warning-text: #92400E;
+  --tag-success: #DCFCE7;
+  --tag-success-text: #166534;
+  --tag-danger: #FEF2F2;
+  --tag-danger-text: #B91C1C;
+
+  /* Small tags: the state of an invoice */
+  --tag-attention: oklch(96.2% 0.059 95.617);
+  --tag-attention-text: oklch(47.3% 0.137 46.201);
+  --tag-closed: oklch(95.1% 0.026 236.824);
+  --tag-closed-text: oklch(44.3% 0.11 240.79);
+  --tag-approved: oklch(95% 0.052 163.051);
+  --tag-approved-text: oklch(43.2% 0.095 166.913);
+
+  /* Notices: a tinted box with a line and text */
+  --notice-warning: oklch(98.7% 0.022 95.277);
+  --notice-warning-line: oklch(92.4% 0.12 95.746);
+  --notice-warning-line-strong: oklch(87.9% 0.169 91.605);
+  --notice-warning-text: oklch(47.3% 0.137 46.201);
+  --notice-warning-text-strong: oklch(41.4% 0.112 45.904);
+  --notice-info: oklch(97.7% 0.013 236.62);
+  --notice-info-line: oklch(82.8% 0.111 230.318);
+  --notice-info-text: oklch(39.1% 0.09 240.876);
+  --banner-info: #F0F9FF;
+  --banner-info-line: #BAE6FD;
+  --banner-info-text: #0C4A6E;
+
+  /* One coloured line of text, without a box */
+  --hint-warning: oklch(66.6% 0.179 58.318);
+  --hint-warning-strong: oklch(55.5% 0.163 48.998);
+  --hint-success: oklch(50.8% 0.118 165.612);
+  --hint-info: oklch(50% 0.134 242.749);
+
+  /* Charts */
+  --chart-created: #4B3FCF;
+  --chart-completed: #16A34A;
+
+  /* Buttons, switches, tabs */
+  --bg-button: #EFEFF5; /* outlined button */
+  --bg-button-hover: #F5F5FB;
+  --button-line: #E6E6F0;
+  --button-primary-hover: color-mix(in oklab, var(--accent-fill) 80%, transparent);
+  --button-danger: color-mix(in oklab, var(--danger-fill) 10%, transparent);
+  --button-danger-hover: color-mix(in oklab, var(--danger-fill) 20%, transparent);
+  --button-danger-text: #DC2626;
+  --switch-thumb: #EFEFF5;
+  --tab-active: #EFEFF5;
+  --tab-line: #1A1A2E;
+  --accent-text: #4B3FCF; /* indigo words, links, the open tab */
+  --accent-tint: color-mix(in oklab, var(--accent-fill) 10%, transparent); /* behind indigo words and initials */
+  --accent-mark: #4B3FCF; /* small indigo dots and underlines */
+  --segment-active: #1A1A2E; /* the chosen half of a map switch */
+
+  /* Tables */
+  --table-head: #EFEFF5;
+  --table-head-plain: transparent;
+  --table-strip: #F5F5FB;
+  --row-line: #E6E6F0;
+  --row-picked-hover: #ECEBFB;
+  --row-attention: color-mix(in oklab, var(--danger-fill) 6%, transparent);
+  --row-attention-hover: color-mix(in oklab, var(--danger-fill) 10%, transparent);
+
+  /* Menus, windows, tooltips, short messages */
+  --bg-window: #FFFFFF;
+  --bg-menu-panel: #EFEFF5;
+  --bg-textarea: #EFEFF5;
+  --bg-readonly: #EEEEF6;
+  --field-fill: transparent;
+  --field-off: color-mix(in oklab, var(--line-control) 50%, transparent);
+  --map-control: transparent; /* the icons that lie on the map */
+  --map-control-line: transparent;
+  --overlay-line: color-mix(in oklab, var(--text-primary) 10%, transparent);
+  --shadow-overlay: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+  --shadow-overlay-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+  --shadow-window: 0 0 #0000;
+  --bg-inverse: #1A1A2E;
+  --text-on-inverse: #EFEFF5;
+  --inverse-line: transparent;
+
+  /* Signals: fills carry white text, texts stand on a panel */
+  --danger-fill: #DC2626;
+  --danger-text: #DC2626;
+  --warning-fill: #D97706;
+  --warning-text: #D97706;
+  --success-fill: #16A34A;
+  --success-text: #16A34A;
+  --info-text: #4B3FCF;
+  --tag-late: color-mix(in oklab, var(--danger-fill) 14%, transparent);
+  --tag-late-text: color-mix(in srgb, var(--danger-fill) 80%, var(--text-primary));
+
+  /* A status label is mixed from its status colour: how much of it, into what, and the text. */
+  --pill-mix: 76%;
+  --pill-mix-hover: 68%;
+  --pill-base: #1A1A2E;
+  --pill-line: 0%;
+  --pill-text: 0%;
+  --chip-mix: 12%;
+  --chip-line: 30%;
+  --chip-text: 100%;
+
+  /* Chat, signatures, charts */
+  --bubble-mine: #ECEBFB;
+  --bubble-mine-text: #1A1A2E;
+  --paper: #FFFFFF;
+  --paper-check: #F4F4F7;
+  --chart-area: 0.1;
+  --text-faint: #F5F5FB; /* the class text-muted, as it has always been drawn */
+}
+
+/*
+ * Dark. The same names, for the screen only: a page printed from the browser is always light.
+ * Here the page is lighter than the panels on it, on purpose.
+ */
+@media screen {
+  :root[data-theme='dark'] {
+    color-scheme: dark;
+
+    --bg-canvas: #454d55;
+    --bg-panel: #343a40;
+    --bg-overlay: #3d444b;
+    --bg-window: #343a40;
+    --bg-menu-panel: #3d444b;
+    --bg-textarea: #343a40;
+    --bg-readonly: #3f464d;
+    --field-fill: #343a40;
+    --field-off: #3f464d;
+    --map-control: #3d444b;
+    --map-control-line: #5c656d;
+    --bg-hover: #3f464d;
+    --bg-selected: #41426e;
+    --bg-input: #343a40;
+    --bg-segment: #545d66;
+    --bg-unsaved: #4a4436;
+    --row-hover: #3f464d;
+    --row-selected: #41426e;
+    --window-scrim: rgba(0, 0, 0, .55);
+
+    --text-primary: #ffffff;
+    --text-secondary: #c9ced3;
+    --text-muted: #c9ced3; /* on the page itself; the panels below use a quieter one */
+    --text-disabled: #8f99a3;
+    --text-on-accent: #ffffff;
+    --text-reason: #ffcf7a;
+    --text-faint: #b4bbc2;
+
+    --line-subtle: #484f56;
+    --line-default: #5c656d;
+    --line-control: #949ea8; /* a shade lighter than planned: 3:1 on the page too */
+
+    --accent-fill: #5a4ee0;
+    --accent-fill-hover: #6358e6;
+    --accent-fill-active: #5146d0;
+    --accent-fill-disabled: #484f56;
+    --accent-line: #41426e;
+    --accent-text: #c0b9ff;
+    --accent-tint: #41426e;
+    --accent-mark: #c0b9ff;
+    --accent-foreground: #c0b9ff;
+    --focus-ring: #c0b9ff;
+    --segment-active: #5a4ee0;
+
+    --bg-button: #3f464d;
+    --bg-button-hover: #4a525a;
+    --button-line: #949ea8;
+    --button-primary-hover: #6358e6;
+    --button-danger: #d13438;
+    --button-danger-hover: #bb2d31;
+    --button-danger-text: #ffffff;
+    --switch-thumb: #ffffff;
+    --tab-active: #545d66;
+    --tab-line: #c0b9ff;
+
+    --table-head: #2c3136;
+    --table-head-plain: #2c3136;
+    --table-strip: #2c3136;
+    --row-line: #484f56;
+    --row-picked-hover: #454673;
+    --row-attention: #4a3b40;
+    --row-attention-hover: #56454a;
+
+    --overlay-line: #5c656d;
+    --bg-inverse: #3d444b;
+    --text-on-inverse: #ffffff;
+    --inverse-line: #5c656d;
+    --shadow-overlay: 0 8px 24px rgba(0, 0, 0, .38);
+    --shadow-overlay-lg: 0 8px 24px rgba(0, 0, 0, .38);
+    --shadow-dropdown: 0 8px 24px rgba(0, 0, 0, .38);
+    --shadow-toast: 0 8px 24px rgba(0, 0, 0, .38);
+    --shadow-window: 0 16px 48px rgba(0, 0, 0, .5);
+    --shadow-modal: 0 16px 48px rgba(0, 0, 0, .5);
+    --shadow-segment: 0 0 #0000;
+    --glow-primary: 0 0 #0000;
+
+    --danger-fill: #d13438;
+    --danger-text: #ffa3a3;
+    --warning-fill: #a85a08;
+    --warning-text: #ffc94d;
+    --success-fill: #15803d;
+    --success-text: #5fd99a;
+    --info-text: #7fb8ff;
+    --hint-warning: #ffc94d;
+    --hint-warning-strong: #ffc94d;
+    --hint-success: #5fd99a;
+    --hint-info: #7fb8ff;
+
+    /* The same ten statuses, in their own hues. */
+    --status-neutral: #8f99a3;
+    --status-info: #3b82f6;
+    --status-en-route: #f59e0b;
+    --status-arrived: #14b8a6;
+    --status-collected: #8b5cf6;
+    --status-success: #22c55e;
+    --status-warning: #f59e0b;
+    --status-danger: #ef4444;
+    --status-cancelled: #8f99a3;
+    --cyan-600: #14b8a6;
+    --pill-mix: 22%;
+    --pill-mix-hover: 28%;
+    --pill-base: #343a40;
+    --pill-line: 45%;
+    --pill-text: 42%;
+    --chip-mix: 22%;
+    --chip-line: 45%;
+    --chip-text: 42%;
+    --tag-late: #d13438;
+    --tag-late-text: #ffffff;
+
+    --alert-critical: #d13438;
+    --alert-critical-soft: color-mix(in srgb, #ef4444 22%, transparent);
+    --alert-critical-text: #ffb0b0;
+    --alert-critical-icon: #ffb0b0;
+    --alert-warning: #f59e0b;
+    --alert-warning-soft: color-mix(in srgb, #f59e0b 22%, transparent);
+    --alert-warning-text: #ffcf7a;
+    --alert-warning-icon: #ffcf7a;
+    --alert-done: #22c55e;
+    --alert-done-soft: color-mix(in srgb, #22c55e 22%, transparent);
+    --alert-done-text: #8ee8ae;
+
+    --tag-info: color-mix(in srgb, #3b82f6 22%, #343a40);
+    --tag-info-text: #a9ccff;
+    --tag-warning: color-mix(in srgb, #f59e0b 22%, #343a40);
+    --tag-warning-text: #ffcf7a;
+    --tag-success: color-mix(in srgb, #22c55e 22%, #343a40);
+    --tag-success-text: #8ee8ae;
+    --tag-danger: color-mix(in srgb, #ef4444 22%, #343a40);
+    --tag-danger-text: #ffb0b0;
+    --tag-attention: color-mix(in srgb, #f59e0b 22%, #343a40);
+    --tag-attention-text: #ffcf7a;
+    --tag-closed: color-mix(in srgb, #3b82f6 22%, #343a40);
+    --tag-closed-text: #a9ccff;
+    --tag-approved: color-mix(in srgb, #22c55e 22%, #343a40);
+    --tag-approved-text: #8ee8ae;
+
+    --notice-warning: color-mix(in srgb, #f59e0b 14%, transparent);
+    --notice-warning-line: color-mix(in srgb, #f59e0b 45%, transparent);
+    --notice-warning-line-strong: color-mix(in srgb, #f59e0b 45%, transparent);
+    --notice-warning-text: #ffcf7a;
+    --notice-warning-text-strong: #ffcf7a;
+    --notice-info: color-mix(in srgb, #3b82f6 16%, transparent);
+    --notice-info-line: color-mix(in srgb, #3b82f6 45%, transparent);
+    --notice-info-text: #a9ccff;
+    --banner-info: color-mix(in srgb, #3b82f6 16%, transparent);
+    --banner-info-line: color-mix(in srgb, #3b82f6 45%, transparent);
+    --banner-info-text: #cfe2ff;
+
+    --bubble-mine: #5a4ee0;
+    --bubble-mine-text: #ffffff;
+    --paper-check: #FFFFFF;
+    --chart-created: #a59cff;
+    --chart-completed: #5fd99a;
+    --chart-area: 0.2;
+
+    scrollbar-color: #6b747d transparent;
+  }
+
+  /* Quiet text is a step darker on a panel than on the page. */
+  :root[data-theme='dark'] :is(.bg-card, .bg-card\/95, .bg-window) {
+    --muted-foreground: #b4bbc2;
+  }
+
+  /* Menus float above the panels, so what is under the mouse there is lighter. */
+  :root[data-theme='dark'] :is([data-slot='dropdown-menu-content'], [data-slot='dropdown-menu-sub-content'], [data-slot='select-content'], [data-slot='popover-content'], .bg-popover, .ix-menu-panel) {
+    --accent: #4a525a;
+    --accent-foreground: #ffffff;
+    --muted: #4a525a;
+    --color-surface-soft: #4a525a;
+    --muted-foreground: #c9ced3;
+  }
+
+  /* The tabs in the alerts list are a step darker than the list, so the ones not chosen stay readable. */
+  :root[data-theme='dark'] :is([data-slot='popover-content'], .bg-popover, .ix-menu-panel) [data-slot='tabs-list'] {
+    --muted: #343a40;
+    --color-surface-soft: #343a40;
+  }
+
+  /* What the keyboard is on has one clear outline. Boxes that only hold the focus for a window or a menu have none. */
+  :root[data-theme='dark'] :focus-visible:not([tabindex='-1'], [role='dialog'], [role='menu'], [role='listbox']) {
+    --tw-ring-color: transparent;
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+  :root[data-theme='dark'] :is(input, textarea, select):focus-visible {
+    outline-offset: -1px;
+  }
+  :root[data-theme='dark'] :is(.bg-popover, .ix-menu-panel, [role='menu']) :is(button, [role='option'], [role^='menuitem']):not([data-slot='button']):focus-visible {
+    outline-offset: -2px;
+  }
+
+  /* Switched off: a quiet colour instead of a faded button. */
+  :root[data-theme='dark'] [data-slot='button']:disabled {
+    opacity: 1;
+    color: var(--text-disabled);
+  }
+  :root[data-theme='dark'] [data-slot='button']:is([data-variant='default'], [data-variant='destructive'], [data-variant='secondary']):disabled {
+    background-color: var(--line-subtle);
+  }
+  :root[data-theme='dark'] [data-slot='button'][data-variant='outline']:disabled {
+    border-color: var(--line-subtle);
+  }
+
+  :root[data-theme='dark'] :is(input, textarea)::placeholder {
+    color: var(--muted-foreground);
+  }
+  :root[data-theme='dark'] ::selection {
+    background: var(--accent-fill);
+    color: #ffffff;
+  }
+  :root[data-theme='dark'] input:-webkit-autofill {
+    -webkit-text-fill-color: var(--text-primary);
+    box-shadow: 0 0 0 1000px var(--bg-input) inset;
+  }
+
+  /* The map itself stays light; its zoom buttons and labels follow the console. */
+  :root[data-theme='dark'] .leaflet-control-zoom a {
+    background-color: var(--bg-overlay);
+    border-bottom-color: var(--line-default);
+    color: var(--text-primary);
+  }
+  :root[data-theme='dark'] .leaflet-control-zoom a:hover {
+    background-color: var(--bg-button-hover);
+  }
+  :root[data-theme='dark'] .leaflet-control-zoom a.leaflet-disabled {
+    color: var(--text-disabled);
+  }
+  :root[data-theme='dark'] .leaflet-tooltip {
+    background: var(--bg-overlay);
+    border-color: var(--line-default);
+    color: var(--text-primary);
+  }
+  :root[data-theme='dark'] .leaflet-tooltip-top::before {
+    border-top-color: var(--bg-overlay);
+  }
+}

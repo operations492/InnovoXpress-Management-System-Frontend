@@ -46,8 +46,8 @@ export const KIND_TONE: Record<OpsNoteKind, OpsTone> = {
  * colour is carried by an inline style to keep the two kinds apart.
  */
 export const TONE_STYLE: Partial<Record<OpsTone, CSSProperties>> = {
-  info: { color: 'var(--color-info)', borderColor: 'var(--color-info)' },
-  warning: { color: 'var(--color-warning)', borderColor: 'var(--color-warning)' },
+  info: { color: 'var(--info-text)', borderColor: 'var(--color-info)' },
+  warning: { color: 'var(--warning-text)', borderColor: 'var(--color-warning)' },
 };
 
 /** Placeholder for the composer, by kind. */

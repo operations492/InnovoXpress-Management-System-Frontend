@@ -494,7 +494,7 @@ export function DriverImportDialog({ onClose }: { onClose: () => void }) {
 
             <div className="max-h-[48vh] overflow-auto rounded-lg border border-border">
               <table className="w-full min-w-[1010px] table-fixed border-collapse text-sm">
-                <thead className="sticky top-0 z-[1] bg-muted text-left text-xs text-muted-foreground">
+                <thead className="sticky top-0 z-[1] bg-table-strip text-left text-xs text-muted-foreground">
                   <tr>
                     <th className="w-[150px] px-3 py-2" aria-label="State" />
                     <th className="w-[160px] px-3 py-2 font-medium">Name</th>
@@ -532,7 +532,7 @@ export function DriverImportDialog({ onClose }: { onClose: () => void }) {
 type Tag = 'new' | 'existing' | 'bad';
 const TAGS: Record<Tag, { label: string; tint: string }> = {
   new: { label: 'New', tint: 'bg-success/10 text-success' },
-  existing: { label: 'Already in system', tint: 'bg-primary/10 text-primary' },
+  existing: { label: 'Already in system', tint: 'bg-accent-tint text-primary' },
   bad: { label: 'Needs fixing', tint: 'bg-danger/10 text-danger' },
 };
 

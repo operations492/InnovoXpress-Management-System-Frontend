@@ -421,7 +421,7 @@ function RouteWindow({ orders, onClose, onDone }: Omit<CreateRouteModalProps, 'o
                         selected ? 'border-primary' : 'border-input',
                       )}
                     >
-                      {selected && <span className="size-1.5 rounded-full bg-primary" />}
+                      {selected && <span className="size-1.5 rounded-full bg-accent-mark" />}
                     </span>
                     <Avatar name={d.name} size={28} />
                     <span className="ix-clip flex-1 text-[13px] text-foreground">{d.name}</span>

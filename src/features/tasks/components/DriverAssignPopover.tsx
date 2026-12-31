@@ -441,13 +441,13 @@ function DriverRow({
           selected ? 'border-primary' : 'border-input',
         )}
       >
-        {selected && <span className="size-1.5 rounded-full bg-primary" />}
+        {selected && <span className="size-1.5 rounded-full bg-accent-mark" />}
       </span>
 
       <span className="relative shrink-0">
         <Avatar name={row.name} size={30} />
         {rank !== null && (
-          <span className="absolute -right-1 -top-1 grid size-4 place-items-center rounded-full bg-success text-[9px] font-bold text-white">
+          <span className="absolute -right-1 -top-1 grid size-4 place-items-center rounded-full bg-success-fill text-[9px] font-bold text-on-accent">
             {rank}
           </span>
         )}
@@ -459,7 +459,7 @@ function DriverRow({
         <div className="mt-1 flex items-center gap-1.5">
           <span className="inline-block h-[5px] w-[54px] shrink-0 overflow-hidden rounded-full bg-muted">
             <span
-              className="block h-full bg-primary"
+              className="block h-full bg-chart-created"
               style={{ width: `${(row.load / maxLoad) * 100}%` }}
             />
           </span>

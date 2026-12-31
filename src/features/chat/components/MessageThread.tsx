@@ -345,7 +345,7 @@ export function MessageThread({
                 {m.body && (
                   <span
                     className={`max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] rounded-xl px-3 py-2 text-sm ${
-                      mine ? 'bg-accent text-foreground' : 'bg-muted text-foreground'
+                      mine ? 'bg-bubble-mine text-bubble-mine-text' : 'bg-muted text-foreground'
                     }`}
                   >
                     {m.body}

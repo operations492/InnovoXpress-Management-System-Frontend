@@ -85,7 +85,7 @@ export function AddressField({
         <span
           className={cn(
             'flex size-7 shrink-0 items-center justify-center rounded-md',
-            tone === 'drop' ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground',
+            tone === 'drop' ? 'bg-accent-tint text-primary' : 'bg-muted text-muted-foreground',
           )}
         >
           <Icon name="pin" size={15} />

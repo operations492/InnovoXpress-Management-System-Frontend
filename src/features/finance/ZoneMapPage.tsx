@@ -450,7 +450,7 @@ export function ZoneMapPage() {
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 sm:gap-4 sm:p-4 lg:flex-row">
         <div className="w-full shrink-0 lg:w-[320px]">
           <div className="flex flex-col overflow-hidden rounded-xl border bg-card">
-            <div className="border-b bg-muted px-3 py-2.5 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
+            <div className="border-b bg-table-strip px-3 py-2.5 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
               Zone list
             </div>
             <div className="max-h-[260px] overflow-auto">
@@ -563,7 +563,7 @@ export function ZoneMapPage() {
                     </div>
 
                     {preview && preview.conflicts.length > 0 && (
-                      <p className="break-words text-[11px] text-amber-600">
+                      <p className="break-words text-[11px] text-hint-warning">
                         Already in another zone and not available:{' '}
                         {preview.conflicts.map((c) => `${c.code} (${c.zoneName})`).join(', ')}
                       </p>

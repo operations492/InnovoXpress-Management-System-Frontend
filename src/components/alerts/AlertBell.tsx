@@ -44,8 +44,8 @@ export function AlertBell() {
       <Icon name="bell" size={18} />
       {counted.length > 0 && (
         <span
-          className="absolute -right-0.5 -top-0.5 grid h-[17px] min-w-[17px] place-items-center rounded-full px-1 text-[10px] font-bold leading-none text-white ring-2 ring-card"
-          style={{ background: critical ? '#DC2626' : '#4B3FCF' }}
+          className="absolute -right-0.5 -top-0.5 grid h-[17px] min-w-[17px] place-items-center rounded-full px-1 text-[10px] font-bold leading-none text-on-accent ring-2 ring-card"
+          style={{ background: critical ? 'var(--alert-critical)' : 'var(--accent-fill)' }}
         >
           {counted.length > 99 ? '99+' : counted.length}
         </span>
@@ -77,7 +77,7 @@ export function AlertBell() {
             )}
           </div>
           {ctx.meta?.checkerStale && (
-            <div className="mx-3 mb-1 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: '#FBF1DD', color: '#B26A00' }}>
+            <div className="mx-3 mb-1 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--alert-warning-soft)', color: 'var(--alert-warning-text)' }}>
               {ctx.meta.lastRunAt
                 ? `Alerts haven't been checked since ${businessClock(ctx.meta.lastRunAt)}. Watch the board manually.`
                 : 'Alerts are not being checked yet. Watch the board manually.'}

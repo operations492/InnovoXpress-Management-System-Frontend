@@ -54,7 +54,7 @@ export function AlertToasts() {
           }}
           // Sticky: three tall cards on a low screen must not push it below the edge.
           className={cn(
-            'pointer-events-auto sticky bottom-0 z-[1] inline-flex shrink-0 items-center gap-1.5 self-end rounded-full bg-foreground px-3 py-1.5 text-xs font-semibold text-background shadow-md',
+            'pointer-events-auto sticky bottom-0 z-[1] inline-flex shrink-0 items-center gap-1.5 self-end rounded-full bg-inverse ring-1 ring-inverse-line px-3 py-1.5 text-xs font-semibold text-on-inverse shadow-md',
             windowOpen && 'max-sm:hidden',
           )}
         >

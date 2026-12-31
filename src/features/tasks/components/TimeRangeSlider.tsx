@@ -23,7 +23,7 @@ export function TimeRangeSlider({ from, to, onChange, width = 120 }: TimeRangeSl
     <div className="relative flex h-4 items-center" style={{ width }}>
       <div className="absolute inset-x-0 h-1 rounded-full bg-muted" />
       <div
-        className="absolute h-1 rounded-full bg-primary"
+        className="absolute h-1 rounded-full bg-chart-created"
         style={{ left: `${pct(from)}%`, width: `${pct(to) - pct(from)}%` }}
       />
       <input

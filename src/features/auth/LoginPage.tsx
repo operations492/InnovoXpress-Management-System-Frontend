@@ -1,6 +1,9 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import logo from '@/assets/logo.png';
+import logoLight from '@/assets/logo-light.png';
+import { ThemeButtons } from '@/components/ThemeSwitch';
+import { useTheme } from '@/lib/theme';
 import { Button, Input } from '@/ui';
 import type { SignInResult } from '@/state/AuthProvider';
 
@@ -16,6 +19,7 @@ export function LoginPage({
 }: {
   onSignIn: (email: string, password: string) => Promise<SignInResult>;
 }) {
+  const { dark } = useTheme();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -46,7 +50,7 @@ export function LoginPage({
         <div className="mb-6 text-center">
           {/* The logo IS the heading: it already spells the company name. */}
           <h1 className="flex justify-center">
-            <img src={logo} alt="Innovo Xpress" className="h-10 w-auto select-none" draggable={false} />
+            <img src={dark ? logoLight : logo} alt="Innovo Xpress" className="h-10 w-auto select-none" draggable={false} />
           </h1>
           <p className="mt-1 text-[13px] text-muted-foreground">Dispatcher console</p>
         </div>
@@ -103,6 +107,7 @@ export function LoginPage({
           Forgotten your password? An administrator can reset it from the Users screen.
         </p>
       </div>
+      <ThemeButtons className="fixed top-3 right-3" />
     </div>
   );
 }

@@ -41,12 +41,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             left: '50%',
             transform: 'translateX(-50%)',
             zIndex: 2000,
-            background: 'var(--color-foreground)',
+            background: 'var(--bg-inverse)',
             color: 'var(--color-on-primary)',
             padding: '8px 16px',
             borderRadius: 'var(--radius-sm)',
             fontSize: 'var(--type-body-sm-size)',
             boxShadow: 'var(--shadow-dropdown)',
+            outline: '1px solid var(--inverse-line)',
           }}
         >
           {message}

@@ -39,7 +39,7 @@ export function ServicePickerTrigger({
       disabled={disabled}
       aria-haspopup="listbox"
       className={cn(
-        'flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 text-sm text-foreground shadow-xs outline-none transition-colors',
+        'flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-field-fill px-3 text-sm text-foreground shadow-xs outline-none transition-colors',
         'focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
         open && 'border-ring ring-[3px] ring-ring/50',
         disabled && 'cursor-not-allowed opacity-60',
@@ -145,7 +145,7 @@ export function ServicePickerEmpty({ children }: { children: ReactNode }) {
 /** Something the operator should know before ticking — in amber, with a bell. */
 export function ServicePickerWarning({ children }: { children: ReactNode }) {
   return (
-    <p className="flex items-start gap-1.5 px-3 py-2 text-xs text-amber-800">
+    <p className="flex items-start gap-1.5 px-3 py-2 text-xs text-notice-warning-text">
       <Icon name="bell" size={13} className="mt-px shrink-0" />
       {children}
     </p>
@@ -171,7 +171,7 @@ export interface ServicePickerTag {
 }
 
 const TAG_CLASS: Record<ServicePickerTag['tone'], string> = {
-  card: 'shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary',
+  card: 'shrink-0 rounded bg-accent-tint px-1.5 py-0.5 text-[10px] font-medium text-primary',
   standard:
     'shrink-0 rounded bg-foreground/5 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground',
 };

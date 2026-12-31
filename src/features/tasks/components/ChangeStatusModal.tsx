@@ -571,7 +571,7 @@ function Progress({ done, total }: { done: number; total: number }) {
         className="block h-1.5 w-24 overflow-hidden rounded-full bg-muted"
       >
         <span
-          className="block h-full rounded-full bg-primary transition-[width]"
+          className="block h-full rounded-full bg-chart-created transition-[width]"
           style={{ width: `${Math.round((done / total) * 100)}%` }}
         />
       </span>

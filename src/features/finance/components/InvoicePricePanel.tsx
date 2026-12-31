@@ -252,7 +252,7 @@ export function InvoicePricePanel({
         </div>
 
         <p className="mt-[5px] truncate text-[12.5px] text-muted-foreground">
-          <span className="font-semibold text-[#45455C]">{line.consignment.receiver.name}</span>
+          <span className="font-semibold text-body">{line.consignment.receiver.name}</span>
           {' · '}
           {line.consignment.receiver.city}
         </p>
@@ -260,7 +260,7 @@ export function InvoicePricePanel({
         {/* In words as well as on the buttons: a disabled control's title
             never reaches keyboard and touch users. */}
         {moved && (
-          <p className="mt-2.5 flex items-start gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[12px] text-amber-800">
+          <p className="mt-2.5 flex items-start gap-1.5 rounded-md border border-notice-warning-line bg-notice-warning px-2.5 py-1.5 text-[12px] text-notice-warning-text">
             <Icon name="note" size={13} className="mt-px shrink-0" />
             <span>
               {`This order is now ${statusLabel(line.consignment.status)}, no longer Delivered. Its price is kept as invoiced`}
@@ -272,7 +272,7 @@ export function InvoicePricePanel({
         {/* Said, never acted on: keeping the price already charged is as
             valid a choice as repricing, so Reprice stays the user's call. */}
         {line.cardChanged && (
-          <p className="mt-2.5 flex items-start gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[12px] text-amber-800">
+          <p className="mt-2.5 flex items-start gap-1.5 rounded-md border border-notice-warning-line bg-notice-warning px-2.5 py-1.5 text-[12px] text-notice-warning-text">
             <Icon name="refresh" size={13} className="mt-px shrink-0" />
             <span>
               The rate card changed after this job was priced.
@@ -305,7 +305,7 @@ export function InvoicePricePanel({
         {/* The quote was for another customer or service level, so the card
             priced this job. Said here because the job otherwise looks normal. */}
         {line.quoteNote && (
-          <p className="mt-2.5 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[12px] text-amber-800">
+          <p className="mt-2.5 rounded-md border border-notice-warning-line bg-notice-warning px-2.5 py-1.5 text-[12px] text-notice-warning-text">
             {line.quoteNote}
           </p>
         )}

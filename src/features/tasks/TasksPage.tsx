@@ -399,7 +399,7 @@ function Consignments() {
           <button
             type="button"
             aria-label={`Remove filter ${boardLabel(board)}`}
-            className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-[4px] outline-none hover:bg-primary/10 focus-visible:ring-2 focus-visible:ring-ring/50"
+            className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-[4px] outline-none hover:bg-accent-tint focus-visible:ring-2 focus-visible:ring-ring/50"
             onClick={clearBoard}
           >
             <Icon name="x" size={14} />

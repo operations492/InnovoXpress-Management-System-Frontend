@@ -625,10 +625,10 @@ export interface PriceTabProps {
 const TD = 'px-2 py-2.5 align-middle text-[13px] text-foreground';
 const SUM_TD = 'px-2 py-[5px] align-middle text-[13px] text-muted-foreground';
 const TOTAL_TD = 'border-t border-border px-2 py-2.5 align-middle text-[14px] font-bold text-foreground';
-const DIVIDER = 'border-b border-[#EEEEF6]';
+const DIVIDER = 'border-b border-line-subtle';
 const NUM_CELL = cn(NUM, 'whitespace-nowrap text-right text-foreground');
 /** The compact inputs inside the table. */
-const FIELD = 'h-[30px] rounded-lg bg-white px-2 text-[13px] text-foreground md:text-[13px]';
+const FIELD = 'h-[30px] rounded-lg bg-field px-2 text-[13px] text-foreground md:text-[13px]';
 const INVALID = 'border-destructive ring-[3px] ring-destructive/20';
 /** A term's row under Distance or Waiting: tucked under its row, quieter than it. */
 const TERM_TD = 'px-2 py-[3px] align-middle text-[12.5px]';
@@ -1068,7 +1068,7 @@ export function PriceTab({
               Rating notes
             </button>
             {notesOpen && (
-              <pre className="m-0 whitespace-pre-wrap pb-3 pl-[34px] pr-3 font-mono text-[12px] text-[#45455C]">
+              <pre className="m-0 whitespace-pre-wrap pb-3 pl-[34px] pr-3 font-mono text-[12px] text-body">
                 {line.ratingNotes}
               </pre>
             )}
@@ -1077,8 +1077,8 @@ export function PriceTab({
       </div>
 
       {review && dirty && (
-        <div className="flex items-center gap-2.5 border-t border-border bg-[#FFFBEB] px-[18px] py-2.5">
-          <span role="status" className="flex-1 text-[12.5px] font-semibold text-[#92400E]">
+        <div className="flex items-center gap-2.5 border-t border-border bg-unsaved px-[18px] py-2.5">
+          <span role="status" className="flex-1 text-[12.5px] font-semibold text-tag-warning-text">
             {`${review.count} unsaved change${review.count === 1 ? '' : 's'}${
               review.invalid ? ' · fix the highlighted values' : ''
             }`}
@@ -1134,7 +1134,7 @@ function detailOf(
       {reason && (
         <p
           className={cn(
-            'flex items-center gap-[5px] text-[12px] text-[#6D5A10]',
+            'flex items-center gap-[5px] text-[12px] text-reason',
             (text || more.length > 0) && 'mt-1',
           )}
         >
@@ -1497,8 +1497,8 @@ function ServicePicker({
 
 const SOURCE_TEXT = {
   QUOTE: { text: 'Quote', tone: 'text-primary' },
-  CARD: { text: 'Rate card', tone: 'text-[#45455C]' },
-  HAND: { text: 'Set by hand', tone: 'text-[#92400E]' },
+  CARD: { text: 'Rate card', tone: 'text-body' },
+  HAND: { text: 'Set by hand', tone: 'text-tag-warning-text' },
   AUTO: { text: 'Automatic', tone: 'text-muted-foreground' },
 } as const;
 
@@ -1541,7 +1541,7 @@ function PriceFrom({
       {/* Typed over by hand: neither side is charged, and either can be put back. */}
       {p.source === null && TYPEABLE.includes(p.kind) && (
         <div>
-          <span className="mt-[5px] inline-block rounded-[5px] bg-[#FEF3C7] px-1.5 py-px text-[11px] font-bold text-[#92400E]">
+          <span className="mt-[5px] inline-block rounded-[5px] bg-tag-warning px-1.5 py-px text-[11px] font-bold text-tag-warning-text">
             Set by hand
           </span>
         </div>
@@ -1585,7 +1585,7 @@ function SideButton({
       className={cn(
         'rounded-md px-[9px] py-1 text-[11.5px] font-semibold text-muted-foreground disabled:cursor-not-allowed disabled:opacity-45',
         pressed
-          ? 'bg-white text-foreground shadow-[0_1px_2px_rgba(26,26,46,.14)]'
+          ? 'bg-segment text-foreground shadow-[var(--shadow-segment)]'
           : 'enabled:hover:text-foreground',
         pressed && side === 'QUOTE' && 'text-primary',
       )}

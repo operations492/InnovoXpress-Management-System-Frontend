@@ -100,7 +100,7 @@ export function ReviewStep({ rows, statuses, levelNameOf, busy, onPin, onRemove 
       <div className="max-h-[48vh] overflow-auto rounded-lg border border-border">
         {/* Fixed, so that a long address or message wraps or is cut and never pushes the buttons out of sight. */}
         <table className="w-full min-w-[1000px] table-fixed border-collapse text-sm">
-          <thead className="sticky top-0 z-[1] bg-muted text-left text-xs text-muted-foreground">
+          <thead className="sticky top-0 z-[1] bg-table-strip text-left text-xs text-muted-foreground">
             <tr>
               <th className="w-12 px-3 py-2 font-medium">Row</th>
               <th className="w-[140px] px-3 py-2 font-medium">Receiver</th>

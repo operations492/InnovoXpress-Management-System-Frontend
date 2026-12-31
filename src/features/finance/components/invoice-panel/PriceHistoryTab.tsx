@@ -25,8 +25,8 @@ interface Tile {
 // back to a plain note rather than breaking the list.
 const TILES: Partial<Record<string, Tile>> = {
   LINE_SOURCE_SWITCHED: { icon: 'refresh', className: 'bg-accent text-primary' },
-  VALUE_CHANGED: { icon: 'pencil', className: 'bg-[#FEF3C7] text-[#92400E]' },
-  QUOTE_SAVED: { icon: 'check', className: 'bg-[#DCFCE7] text-[#166534]' },
+  VALUE_CHANGED: { icon: 'pencil', className: 'bg-tag-warning text-tag-warning-text' },
+  QUOTE_SAVED: { icon: 'check', className: 'bg-tag-success text-tag-success-text' },
 };
 const FALLBACK_TILE: Tile = { icon: 'note', className: 'bg-muted text-muted-foreground' };
 
@@ -78,7 +78,7 @@ function HistoryRow({ row }: { row: PriceLogDto }) {
   const change = row.label && row.to !== null ? { label: row.label, from: row.from ?? '—', to: row.to } : null;
 
   return (
-    <li className="grid grid-cols-[86px_26px_minmax(0,1fr)_auto] items-start gap-2.5 border-b border-[#EEEEF6] py-2.5">
+    <li className="grid grid-cols-[86px_26px_minmax(0,1fr)_auto] items-start gap-2.5 border-b border-line-subtle py-2.5">
       <span className="pt-0.5 font-mono text-[12px] text-muted-foreground">{stamp(row.at)}</span>
       <span className={`grid h-[26px] w-[26px] place-items-center rounded-lg ${tile.className}`}>
         <Icon name={tile.icon} size={14} />
@@ -109,7 +109,7 @@ function HistoryRow({ row }: { row: PriceLogDto }) {
           {row.reason && ` · reason “${row.reason}”`}
         </div>
       </div>
-      <span className={`pt-0.5 text-[12px] text-[#45455C] ${NUM}`}>
+      <span className={`pt-0.5 text-[12px] text-body ${NUM}`}>
         {row.amount !== null ? money(row.amount) : null}
       </span>
     </li>
