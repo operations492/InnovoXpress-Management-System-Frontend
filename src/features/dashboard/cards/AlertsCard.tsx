@@ -65,7 +65,7 @@ function LiveAlerts({ ctx }: { ctx: AlertsValue }) {
       flush
     >
       {stale && (
-        <div className="mx-3 mt-2 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: '#FBF1DD', color: '#B26A00' }}>
+        <div className="mx-3 mt-2 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--alert-warning-soft)', color: 'var(--alert-warning-text)' }}>
           {ctx.meta?.lastRunAt
             ? `Alerts haven't been checked since ${businessClock(ctx.meta.lastRunAt)}. Watch the board manually.`
             : 'Alerts are not being checked yet. Watch the board manually.'}

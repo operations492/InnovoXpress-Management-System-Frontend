@@ -119,6 +119,7 @@ export function Popover({
               ref={panelRef}
               {...ABOVE_WINDOWS}
               role="dialog"
+              className="ix-menu-panel"
               disableOutsidePointerEvents={overWindow}
               onEscapeKeyDown={() => onClose()}
               // An open window stops every scroll outside itself, and hears of it at the document.
@@ -135,7 +136,7 @@ export function Popover({
                 overflowY: 'auto',
                 zIndex: 1100,
                 outline: 'none',
-                background: 'var(--color-background)',
+                background: 'var(--bg-menu-panel)',
                 border: '1px solid var(--color-border)',
                 borderRadius: 'var(--radius-md)',
                 boxShadow: 'var(--shadow-dropdown)',

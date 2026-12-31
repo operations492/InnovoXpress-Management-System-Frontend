@@ -29,7 +29,7 @@ export function FailedCard() {
             className="min-h-[51px]"
             value={
               <span className="block text-right font-normal leading-[18px]">
-                <span className="block font-medium" style={{ color: STATUS_META.FAILED.colorVar }}>
+                <span className="block font-medium" style={{ color: 'var(--danger-text)' }}>
                   {STATUS_META.FAILED.label}
                 </span>
                 <Ago at={o.at} className="block text-xs leading-[18px] text-muted-foreground" />

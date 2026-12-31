@@ -6,7 +6,10 @@
 
    Kept as vars so domain/status.ts can reference them and no component ever
    hardcodes a hex. */
-:root {
+:root,
+.leaflet-marker-pane,
+.leaflet-overlay-pane,
+.ix-light {
   /* EN_ROUTE_TO_PICKUP + EN_ROUTE_TO_DELIVERY — moving */
   --status-en-route: #D97706;
   /* AT_PICKUP + AT_DELIVERY — arrived, waiting on the customer */

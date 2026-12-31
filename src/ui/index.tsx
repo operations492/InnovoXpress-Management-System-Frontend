@@ -279,7 +279,7 @@ export function Avatar({ name, size = 32, src, style }: AvatarProps) {
   return (
     <ShAvatar style={{ width: size, height: size, ...style }}>
       {src ? <AvatarImage src={src} alt={name ?? ''} /> : null}
-      <AvatarFallback className="bg-primary/10 text-xs font-semibold text-primary">{initials(name)}</AvatarFallback>
+      <AvatarFallback className="bg-accent-tint text-xs font-semibold text-primary">{initials(name)}</AvatarFallback>
     </ShAvatar>
   );
 }
@@ -351,7 +351,7 @@ export function Select({ icon, options, placeholder, className, style, ...rest }
       {icon && <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground">{icon}</span>}
       <select
         className={cn(
-          'h-9 w-full appearance-none rounded-md border border-input bg-transparent py-1 pl-3 pr-8 text-sm text-foreground shadow-xs outline-none',
+          'h-9 w-full appearance-none rounded-md border border-input bg-field-fill py-1 pl-3 pr-8 text-sm text-foreground shadow-xs outline-none',
           'focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
           icon && 'pl-8',
           className,
@@ -452,7 +452,7 @@ export function Tabs({ items, value, onChange, style, wrap, underline }: TabsPro
               value={v}
               className={cn(
                 underline &&
-                  'h-full flex-none rounded-none px-0 text-body after:bg-primary data-active:font-semibold group-data-horizontal/tabs:after:bottom-[-1px] group-data-horizontal/tabs:after:h-[3px]',
+                  'h-full flex-none rounded-none px-0 text-body after:bg-accent-mark data-active:font-semibold group-data-horizontal/tabs:after:bottom-[-1px] group-data-horizontal/tabs:after:h-[3px]',
               )}
             >
               {icon}

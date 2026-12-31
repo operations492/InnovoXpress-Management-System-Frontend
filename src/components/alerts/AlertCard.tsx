@@ -26,8 +26,8 @@ import type { AlertsValue } from '@/store/alertsContext';
  */
 
 export const SEVERITY_STYLE = {
-  CRITICAL: { stripe: '#DC2626', soft: '#FBEBEA', text: '#C6413B', label: 'Critical' },
-  WARNING: { stripe: '#D97706', soft: '#FBF1DD', text: '#B26A00', label: 'Warning' },
+  CRITICAL: { stripe: 'var(--alert-critical)', soft: 'var(--alert-critical-soft)', text: 'var(--alert-critical-text)', icon: 'var(--alert-critical-icon)', label: 'Critical' },
+  WARNING: { stripe: 'var(--alert-warning)', soft: 'var(--alert-warning-soft)', text: 'var(--alert-warning-text)', icon: 'var(--alert-warning-icon)', label: 'Warning' },
 } as const;
 
 const RULE_ICON: Record<string, IconName> = {
@@ -80,10 +80,10 @@ export function AlertCard({
     variant === 'toast'
       ? {
           position: 'relative',
-          background: 'var(--card, #fff)',
-          border: '1px solid #E6E6F0',
+          background: 'var(--card)',
+          border: '1px solid var(--line-default)',
           borderRadius: 13,
-          boxShadow: '0 12px 32px rgba(26,26,46,.16), 0 2px 6px rgba(26,26,46,.06)',
+          boxShadow: 'var(--shadow-toast)',
           overflow: 'hidden',
           paddingLeft: 4,
         }
@@ -100,13 +100,13 @@ export function AlertCard({
           bottom: variant === 'toast' ? 0 : 10,
           width: variant === 'toast' ? 4 : 3,
           borderRadius: variant === 'toast' ? 0 : 3,
-          background: resolved ? '#16A34A' : sev.stripe,
+          background: resolved ? 'var(--alert-done)' : sev.stripe,
         }}
       />
       <div className="flex items-start gap-2.5 px-3 pt-3">
         <span
           className="grid size-[30px] flex-none place-items-center rounded-lg"
-          style={{ background: resolved ? '#EAF7EE' : sev.soft, color: resolved ? '#15803D' : sev.stripe }}
+          style={{ background: resolved ? 'var(--alert-done-soft)' : sev.soft, color: resolved ? 'var(--alert-done-text)' : sev.icon }}
         >
           <Icon name={resolved ? 'check' : (RULE_ICON[a.rule] ?? 'bell')} size={16} />
         </span>
@@ -118,7 +118,7 @@ export function AlertCard({
                 className="rounded-full px-1.5 py-px text-[10px] font-bold uppercase tracking-wide"
                 style={
                   a.severity === 'CRITICAL'
-                    ? { background: sev.stripe, color: '#fff' }
+                    ? { background: sev.stripe, color: 'var(--text-on-accent)' }
                     : { background: sev.soft, color: sev.text }
                 }
               >
@@ -149,7 +149,7 @@ export function AlertCard({
 
       {!resolved && a.claimedBy && (
         <div className="px-3 pl-[52px] pt-2">
-          <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11.5px] font-semibold text-primary">
+          <span className="inline-flex items-center gap-1 rounded-full bg-accent-tint px-2 py-0.5 text-[11.5px] font-semibold text-primary">
             <Icon name="check" size={12} />
             {mine ? "You're on it" : `${a.claimedBy.name} is handling this`}
           </span>

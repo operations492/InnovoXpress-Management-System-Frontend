@@ -15,7 +15,7 @@ export function Textarea({ style, ...rest }: TextareaHTMLAttributes<HTMLTextArea
         font: 'inherit',
         fontSize: 'var(--type-input-size)',
         color: 'var(--color-foreground)',
-        background: 'var(--color-background)',
+        background: 'var(--bg-textarea)',
         resize: 'vertical',
         ...style,
       }}

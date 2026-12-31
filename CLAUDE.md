@@ -50,8 +50,10 @@ src/
   lib/                     api.ts, supabase.ts, queryClient.ts, geocode.ts, singleFlight.ts, dashboardCache.ts, the realtime subscriptions
   features/                dashboard · tasks (+ import) · opsLog · quotes · clients · drivers · users · auth · chat · map · finance
   components/alerts/       the bell and Alert Centre, alert cards, pop-ups
+  components/ThemeSwitch   System / Light / Dark, in the user menu and on the sign-in page (`lib/theme.ts`)
   components/map/          MapCanvas · FitBounds · InvalidateOnResize · RectangleSelect · markers
   ui/index.tsx             the @/ui barrel — hand-rolled wrappers over src/components/ui
+  styles/theme.css         every colour, by its job: the light values, then the dark ones (§5b)
 ```
 
 ### The newer screens
@@ -296,6 +298,25 @@ widths adapt to it, never the other way round.
   height and the box scrolls; restore `auto-rows-auto` where the cards sit side by side again.
 - **fr grid columns beside wide content must be `minmax(0, Nfr)`.** A bare `1fr` has a min-content
   floor, so a `min-w-[…]` table inside it pushed the order window sideways on a wide screen.
+
+## 5b. Light and dark
+
+- **A component never writes a colour itself**: no hex, no `rgb()`, no `bg-white`, no `text-amber-700`. It uses a
+  name from `src/styles/theme.css` (`bg-card`, `text-primary`, `bg-accent-tint` …). A new colour needs a light
+  **and** a dark value there. `src/styles/colours.test.ts` checks both.
+- **Light is the original look.** Changing a light value changes the console for everyone.
+- **What stays light in dark**: the map with its pins and route lines, signatures, documents, printed quotes and
+  rate cards. A spot like that carries the class `ix-light`, or its file is on the list in `colours.test.ts`.
+  The dark values are inside `@media screen`, so a page printed from the browser is always light.
+- **In dark the panels are darker than the page**, and what floats (menus, lists) is lighter than the panels. On purpose.
+- **The name of a text colour and of a fill can differ.** `text-primary` is a light indigo in dark, `bg-primary` is
+  not: the split is in `index.css` (`--text-color-*`, `--background-color-*`, `--border-color-*`).
+- `lib/theme.ts` keeps the choice in this browser (`innovo.theme`; nothing is saved on the server), follows the
+  computer on System, and changes the other open tabs too. The small script in `index.html` reads the same key
+  before the first paint, so a reload never flashes white: change the two together.
+- Do not use Tailwind's `dark:` classes. They are left over in the shadcn parts and do nothing.
+
+---
 
 ## 6. STRICT AGENT RULES (non-negotiable)
 

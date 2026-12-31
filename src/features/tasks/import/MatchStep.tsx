@@ -67,7 +67,7 @@ export function MatchStep<K extends string>({ fields, grid, headerRow, mapping, 
       </p>
       <div className="max-h-[56vh] overflow-auto rounded-lg border border-border">
         <table className="w-full border-collapse text-sm">
-          <thead className="sticky top-0 z-[1] bg-muted text-left text-xs text-muted-foreground">
+          <thead className="sticky top-0 z-[1] bg-table-strip text-left text-xs text-muted-foreground">
             <tr>
               <th className="w-12 px-3 py-2 font-medium">Col</th>
               <th className="px-3 py-2 font-medium">Column in your file</th>

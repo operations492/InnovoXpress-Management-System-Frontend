@@ -132,7 +132,7 @@ export function OpsLogPanel({ consignmentId, status, autoFocus }: OpsLogPanelPro
               className={cn(
                 'inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-xs transition-colors',
                 active
-                  ? 'border-primary bg-primary/10 font-medium text-primary'
+                  ? 'border-primary bg-accent-tint font-medium text-primary'
                   : 'border-border bg-card text-muted-foreground hover:text-foreground',
               )}
             >
@@ -399,7 +399,7 @@ function NoteEntry({
         aria-hidden
         className={cn(
           'flex size-7 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold',
-          standing ? 'bg-danger/10 text-danger' : 'bg-primary/10 text-primary',
+          standing ? 'bg-danger/10 text-danger' : 'bg-accent-tint text-primary',
         )}
       >
         {initials(note.author.name)}

@@ -299,12 +299,12 @@ export function OrderDocumentsCard({
                 <Button variant="ghost" size="sm" disabled={busy} onClick={() => clear(kind)}>
                   Cancel
                 </Button>
-                <span className="text-[11px] text-amber-600">Unsaved changes</span>
+                <span className="text-[11px] text-hint-warning">Unsaved changes</span>
               </div>
             )}
 
             {signing && (
-              <p className="mt-2 text-[11px] text-amber-600">
+              <p className="mt-2 text-[11px] text-hint-warning">
                 Signing is required. The driver cannot complete that stop until this document is
                 signed — there is no override.
               </p>

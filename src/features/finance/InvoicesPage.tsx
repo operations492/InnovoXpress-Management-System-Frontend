@@ -29,9 +29,9 @@ const money = (n: number) => `$${n.toFixed(2)}`;
 const day = (iso: string) => iso.slice(0, 10);
 
 const STATUS_TONE: Record<InvoiceStatusDto, string> = {
-  OPEN: 'bg-amber-100 text-amber-800',
-  CLOSED: 'bg-sky-100 text-sky-800',
-  APPROVED: 'bg-emerald-100 text-emerald-800',
+  OPEN: 'bg-tag-attention text-tag-attention-text',
+  CLOSED: 'bg-tag-closed text-tag-closed-text',
+  APPROVED: 'bg-tag-approved text-tag-approved-text',
 };
 
 const STATUS_LABEL: Record<InvoiceStatusDto, string> = {
@@ -129,7 +129,7 @@ export function InvoicesPage() {
             <div
               className={cn(
                 GRID,
-                'border-b bg-muted px-4 py-2.5 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground',
+                'border-b bg-table-strip px-4 py-2.5 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground',
               )}
             >
               <span>Number</span>
@@ -194,7 +194,7 @@ export function InvoicesPage() {
                   </span>
                   {inv.billToOverride && (
                     <span
-                      className="ml-2 text-[11px] text-amber-700"
+                      className="ml-2 text-[11px] text-hint-warning-strong"
                       title="Billed to this name on this invoice only"
                     >
                       → {inv.billToOverride.name}
@@ -296,7 +296,7 @@ function InvoiceCard({ inv, onOpen }: { inv: InvoiceRow; onOpen: () => void }) {
         </span>
         {inv.billToOverride && (
           <span
-            className="block truncate text-[11px] text-amber-700"
+            className="block truncate text-[11px] text-hint-warning-strong"
             title="Billed to this name on this invoice only"
           >
             → {inv.billToOverride.name}
@@ -668,7 +668,7 @@ function JobPicker({
           }
         />
         {bad > 0 && (
-          <span className="text-[11px] text-amber-600">
+          <span className="text-[11px] text-hint-warning">
             {bad} cannot be invoiced and cannot be ticked
           </span>
         )}
@@ -709,13 +709,13 @@ function JobPicker({
                   <span className="ml-1 text-muted-foreground">{j.receiverCity}</span>
                 </span>
                 {gone ? (
-                  <span className="block truncate text-amber-600">
+                  <span className="block truncate text-hint-warning">
                     No longer available to invoice
                   </span>
                 ) : priced && !priced.ok ? (
-                  <span className="block truncate text-amber-600">{priced.problem}</span>
+                  <span className="block truncate text-hint-warning">{priced.problem}</span>
                 ) : priced?.ok && priced.warnings.length > 0 ? (
-                  <span className="block truncate text-amber-600">
+                  <span className="block truncate text-hint-warning">
                     {priced.warnings.join(' · ')}
                   </span>
                 ) : null}
@@ -765,7 +765,7 @@ function JobPicker({
                 ) : priced ? (
                   '—'
                 ) : on && pricing.failed.has(id) ? (
-                  <span className="text-amber-600">Not priced</span>
+                  <span className="text-hint-warning">Not priced</span>
                 ) : on ? (
                   // Ticked and waiting: pending, or inside the debounce window.
                   <span className="text-muted-foreground">Pricing…</span>

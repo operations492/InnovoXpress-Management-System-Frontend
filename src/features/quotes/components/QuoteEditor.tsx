@@ -31,9 +31,9 @@ type NoteTone = 'muted' | 'warning' | 'danger' | 'info';
 const NOTE_CLASS: Record<NoteTone, string> = {
   muted: 'border-border bg-muted/50 text-muted-foreground',
   warning:
-    'border-amber-300/70 bg-amber-50 text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-200',
+    'border-notice-warning-line-strong/70 bg-notice-warning text-notice-warning-text-strong',
   danger: 'border-destructive/40 bg-destructive/5 text-destructive',
-  info: 'border-sky-300/70 bg-sky-50 text-sky-900 dark:border-sky-700/60 dark:bg-sky-950/30 dark:text-sky-200',
+  info: 'border-notice-info-line/70 bg-notice-info text-notice-info-text',
 };
 
 /** A boxed note. */
@@ -523,7 +523,7 @@ export function QuoteEditor({ quote, afterHoursTimesHint }: QuoteEditorProps) {
 
       {/* 9. Warnings, notice, error */}
       <Warnings items={calc.warnings} />
-      {quote.notice && <p className="text-sm text-sky-700 dark:text-sky-300">{quote.notice}</p>}
+      {quote.notice && <p className="text-sm text-hint-info">{quote.notice}</p>}
       {quote.error && <p className="text-sm text-destructive">{quote.error}</p>}
 
       {/* 10. Footer */}
@@ -531,7 +531,7 @@ export function QuoteEditor({ quote, afterHoursTimesHint }: QuoteEditorProps) {
         <RecalculateButton quote={quote} />
         {quote.calculating && <span className="text-xs text-muted-foreground">Working out the price…</span>}
         {quote.stale && !quote.calculating && (
-          <span className="text-xs text-amber-700 dark:text-amber-300">
+          <span className="text-xs text-hint-warning-strong">
             Prices are out of date — Recalculate before saving.
           </span>
         )}

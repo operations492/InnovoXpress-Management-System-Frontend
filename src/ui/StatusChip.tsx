@@ -21,9 +21,9 @@ export function StatusChip({ status, onClick, title, style }: StatusChipProps) {
     <span
       className="inline-flex h-[22px] items-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold"
       style={{
-        color,
-        borderColor: `color-mix(in srgb, ${color} 30%, transparent)`,
-        backgroundColor: `color-mix(in srgb, ${color} 12%, transparent)`,
+        color: `color-mix(in srgb, ${color} var(--chip-text), white)`,
+        borderColor: `color-mix(in srgb, ${color} var(--chip-line), transparent)`,
+        backgroundColor: `color-mix(in srgb, ${color} var(--chip-mix), transparent)`,
         ...style,
       }}
     >

@@ -107,7 +107,7 @@ export function ServiceLevelsPage() {
         {/* Master list */}
         <div className="min-w-0 flex-1">
           <div className="overflow-hidden rounded-xl border bg-card">
-            <div className={cn(GRID, 'border-b bg-muted px-4 py-2.5 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground')}>
+            <div className={cn(GRID, 'border-b bg-table-strip px-4 py-2.5 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground')}>
               <span>Service name</span>
               <span>Status</span>
               <span className="text-right">Orders</span>

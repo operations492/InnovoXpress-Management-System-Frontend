@@ -33,7 +33,7 @@ export function CustomerCard() {
           <span className="flex items-center gap-2.5">
             <span className="w-2/5 shrink-0 truncate">{c.name}</span>
             <span aria-hidden className="flex-1">
-              <span className="block h-2 min-w-0.5 rounded-full bg-primary" style={{ width: `${(c.open / most) * 100}%` }} />
+              <span className="block h-2 min-w-0.5 rounded-full bg-chart-created" style={{ width: `${(c.open / most) * 100}%` }} />
             </span>
           </span>
         </CardRow>

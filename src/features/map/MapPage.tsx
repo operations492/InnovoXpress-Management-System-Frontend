@@ -630,7 +630,7 @@ export function MapPage() {
           <div
             role="group"
             aria-label="Plot pins at"
-            className="flex overflow-hidden rounded-lg border bg-card shadow-sm"
+            className="flex gap-0.5 rounded-lg border bg-card p-0.5 shadow-md"
           >
             {PLOT_ENDS.map((end) => {
               const active = state.plotEnd === end;
@@ -647,11 +647,15 @@ export function MapPage() {
                   onClick={() => dispatch({ type: 'SET_PLOT_END', end })}
                   // Phones: a square letter-only segment. The word stays for screen
                   // readers; the letter is what the pins carry, so it still reads.
-                  className={`ix-reset-btn flex items-center gap-1.5 px-2 py-1.5 text-xs transition-colors max-sm:size-9 max-sm:justify-center max-sm:px-0 max-sm:py-0 ${
-                    active ? 'bg-foreground text-white' : 'text-foreground hover:bg-muted'
+                  className={`flex h-7 cursor-pointer items-center gap-1.5 rounded-md pr-2.5 pl-1.5 text-xs font-semibold outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 max-sm:size-9 max-sm:justify-center max-sm:px-0 ${
+                    active ? 'bg-primary text-on-accent' : 'text-foreground hover:bg-muted'
                   }`}
                 >
-                  <span className="font-mono text-[10px] font-semibold max-sm:text-xs">
+                  <span
+                    className={`grid size-4 place-items-center rounded-full text-[10px] leading-none font-bold max-sm:size-5 max-sm:text-xs ${
+                      active ? 'bg-card text-primary' : 'bg-muted text-foreground'
+                    }`}
+                  >
                     {endGlyph(end)}
                   </span>
                   <span className="max-sm:sr-only">{end === 'pickup' ? 'Pickup' : 'Drop-off'}</span>
@@ -663,6 +667,7 @@ export function MapPage() {
           <IconButton
             title="Fit to tasks"
             aria-label="Fit to tasks"
+            className="border-map-control-line bg-map-control"
             onClick={() => setFitToken((n) => n + 1)}
           >
             <Icon name="navigation" size={16} />
@@ -672,7 +677,7 @@ export function MapPage() {
             title={traffic ? 'Hide live traffic' : 'Show live traffic'}
             aria-label="Live traffic"
             aria-pressed={traffic}
-            className={traffic ? 'border-primary text-primary' : undefined}
+            className={`bg-map-control ${traffic ? 'border-primary text-primary' : 'border-map-control-line'}`}
             onClick={() => setTraffic((v) => !v)}
           >
             <Icon name="truck" size={16} />
@@ -682,7 +687,7 @@ export function MapPage() {
             title={showDrivers ? 'Hide drivers' : 'Show live driver positions'}
             aria-label="Live driver positions"
             aria-pressed={showDrivers}
-            className={showDrivers ? 'border-primary text-primary' : undefined}
+            className={`bg-map-control ${showDrivers ? 'border-primary text-primary' : 'border-map-control-line'}`}
             onClick={() => setShowDrivers((v) => !v)}
           >
             <Icon name="users" size={16} />

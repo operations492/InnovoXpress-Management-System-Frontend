@@ -7,7 +7,7 @@ import { CardRow } from '../parts';
 import { useCard } from '../useDashboard';
 
 const ROWS = [
-  { key: 'active', label: 'Active', icon: 'truck', tint: 'bg-primary/10 text-primary', to: boardLink({ board: 'active' }) },
+  { key: 'active', label: 'Active', icon: 'truck', tint: 'bg-accent-tint text-primary', to: boardLink({ board: 'active' }) },
   { key: 'completed', label: 'Completed today', icon: 'check', tint: 'bg-success/15 text-success', to: boardLink({ board: 'delivered-today' }) },
   // The server cannot filter New by itself: the tab narrows the unassigned orders.
   { key: 'fresh', label: 'New', icon: 'plus', tint: 'bg-info/15 text-info', to: boardLink({ board: 'unassigned' }, 'new') },

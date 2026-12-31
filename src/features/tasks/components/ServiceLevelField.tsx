@@ -89,7 +89,7 @@ export function ServiceLevelField({ clientId, options, value, onChange, disabled
             disabled={disabled}
             aria-haspopup="listbox"
             className={cn(
-              'flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-transparent px-3 text-sm text-foreground shadow-xs outline-none transition-colors',
+              'flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-field-fill px-3 text-sm text-foreground shadow-xs outline-none transition-colors',
               'focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
               open && 'border-ring ring-[3px] ring-ring/50',
               disabled && 'cursor-not-allowed opacity-60',
@@ -137,7 +137,7 @@ export function ServiceLevelField({ clientId, options, value, onChange, disabled
                 {card.isPending ? (
                   <p className="px-3 py-2 text-xs text-muted-foreground">Loading…</p>
                 ) : card.data?.problem ? (
-                  <p className="flex items-start gap-1.5 px-3 py-2 text-xs text-amber-800">
+                  <p className="flex items-start gap-1.5 px-3 py-2 text-xs text-notice-warning-text">
                     <Icon name="bell" size={13} className="mt-px shrink-0" />
                     {card.data.problem}
                   </p>
@@ -173,13 +173,13 @@ export function ServiceLevelField({ clientId, options, value, onChange, disabled
 
       {/* Visible either way: a closed box only shows the chosen name. */}
       {offCard && (
-        <span className="text-[11px] text-amber-700">
+        <span className="text-[11px] text-hint-warning-strong">
           Not on this customer&apos;s rate card — the job won&apos;t price until the card covers it.
         </span>
       )}
       {/* Named, because the card in force may be the Generic one rather than the customer's own. */}
       {onCard && (
-        <span className="text-[11px] text-emerald-700">
+        <span className="text-[11px] text-hint-success">
           {card.data?.rateCard
             ? `On rate card: ${card.data.rateCard.name}`
             : 'On this customer’s rate card.'}
@@ -208,7 +208,7 @@ function Option({ label, selected, onPick }: { label: string; selected: boolean;
       onClick={onPick}
       className={cn(
         'flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm transition-colors hover:bg-muted md:py-1.5',
-        selected && 'bg-primary/10 font-medium text-primary',
+        selected && 'bg-accent-tint font-medium text-primary',
       )}
     >
       <span className="min-w-0 flex-1 truncate">{label}</span>

@@ -110,11 +110,11 @@ function InfoFrame({
       className={cn(
         'pl-1',
         toast &&
-          'overflow-hidden rounded-[13px] border border-l-4 border-[#E6E6F0] border-l-primary bg-card pl-0 shadow-[0_12px_32px_rgba(26,26,46,.16),0_2px_6px_rgba(26,26,46,.06)]',
+          'overflow-hidden rounded-[13px] border border-l-4 border-border border-l-primary bg-card pl-0 shadow-[var(--shadow-toast)]',
       )}
     >
       <div className="flex items-start gap-2.5 px-3 pt-3">
-        <span className="grid size-[30px] flex-none place-items-center rounded-lg bg-primary/10 text-primary">
+        <span className="grid size-[30px] flex-none place-items-center rounded-lg bg-accent-tint text-primary">
           <Icon name={icon} size={16} />
         </span>
         <div className="min-w-0 flex-1">

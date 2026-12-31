@@ -33,7 +33,7 @@ export function DriverMapCard() {
       flush
     >
       {sample ? (
-        <div className="grid h-full place-items-center bg-primary/10 text-primary">
+        <div className="grid h-full place-items-center bg-accent-tint text-primary">
           <Icon name="pin" size={28} />
         </div>
       ) : (

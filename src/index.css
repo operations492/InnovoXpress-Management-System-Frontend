@@ -7,6 +7,7 @@
 @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Sometype+Mono:wght@400;500;600&family=Unbounded:wght@600;700;800&display=swap');
 @import 'tailwindcss';
 
+@import './styles/theme.css';
 @import './styles/tokens/colors.css';
 @import './styles/tokens/typography.css';
 @import './styles/tokens/spacing.css';
@@ -21,6 +22,98 @@
 /* Map a focused set of DS tokens into Tailwind's color theme (inline = emit the
    var() reference directly, so the DS variables stay authoritative). */
 @theme inline {
+  /* The names of styles/theme.css as Tailwind colours. */
+  --color-button: var(--bg-button);
+  --color-button-hover: var(--bg-button-hover);
+  --color-button-line: var(--button-line);
+  --color-button-primary-hover: var(--button-primary-hover);
+  --color-button-danger: var(--button-danger);
+  --color-button-danger-hover: var(--button-danger-hover);
+  --color-button-danger-text: var(--button-danger-text);
+  --color-switch-thumb: var(--switch-thumb);
+  --color-tab-active: var(--tab-active);
+  --color-tab-line: var(--tab-line);
+  --color-accent-mark: var(--accent-mark);
+  --color-segment-active: var(--segment-active);
+  --color-chart-created: var(--chart-created);
+  --color-table-strip: var(--table-strip);
+  --color-field-fill: var(--field-fill);
+  --color-accent-tint: var(--accent-tint);
+  --color-map-control: var(--map-control);
+  --color-map-control-line: var(--map-control-line);
+  --color-field-off: var(--field-off);
+  --color-tag-late: var(--tag-late);
+  --color-table-head: var(--table-head);
+  --color-table-head-plain: var(--table-head-plain);
+  --color-row-line: var(--row-line);
+  --color-row-picked-hover: var(--row-picked-hover);
+  --color-row-attention: var(--row-attention);
+  --color-row-attention-hover: var(--row-attention-hover);
+  --color-window: var(--bg-window);
+  --color-overlay-line: var(--overlay-line);
+  --color-inverse: var(--bg-inverse);
+  --color-on-inverse: var(--text-on-inverse);
+  --color-inverse-line: var(--inverse-line);
+  --color-success-fill: var(--success-fill);
+  --color-tag-late-text: var(--tag-late-text);
+  --color-bubble-mine: var(--bubble-mine);
+  --color-bubble-mine-text: var(--bubble-mine-text);
+  /* One name, two jobs: a word in the colour and a fill in the colour are not the same in the dark. */
+  --text-color-primary: var(--accent-text);
+  --border-color-primary: var(--accent-text);
+  --ring-color-primary: var(--focus-ring);
+  --outline-color-primary: var(--focus-ring);
+  --text-color-danger: var(--danger-text);
+  --border-color-danger: var(--danger-text);
+  --background-color-danger: var(--danger-fill);
+  --text-color-destructive: var(--danger-text);
+  --border-color-destructive: var(--danger-text);
+  --ring-color-destructive: var(--danger-text);
+  --background-color-destructive: var(--danger-fill);
+  --text-color-warning: var(--warning-text);
+  --background-color-warning: var(--warning-fill);
+  --text-color-success: var(--success-text);
+  --text-color-info: var(--info-text);
+  --text-color-muted: var(--text-faint);
+  --color-on-accent: var(--text-on-accent);
+  --color-line-subtle: var(--line-subtle);
+  --color-accent-line: var(--accent-line);
+  --color-field: var(--bg-input);
+  --color-segment: var(--bg-segment);
+  --color-unsaved: var(--bg-unsaved);
+  --color-row-hover: var(--row-hover);
+  --color-row-selected: var(--row-selected);
+  --color-window-scrim: var(--window-scrim);
+  --color-reason: var(--text-reason);
+  --color-tag-info: var(--tag-info);
+  --color-tag-info-text: var(--tag-info-text);
+  --color-tag-warning: var(--tag-warning);
+  --color-tag-warning-text: var(--tag-warning-text);
+  --color-tag-success: var(--tag-success);
+  --color-tag-success-text: var(--tag-success-text);
+  --color-tag-danger: var(--tag-danger);
+  --color-tag-danger-text: var(--tag-danger-text);
+  --color-tag-attention: var(--tag-attention);
+  --color-tag-attention-text: var(--tag-attention-text);
+  --color-tag-closed: var(--tag-closed);
+  --color-tag-closed-text: var(--tag-closed-text);
+  --color-tag-approved: var(--tag-approved);
+  --color-tag-approved-text: var(--tag-approved-text);
+  --color-notice-warning: var(--notice-warning);
+  --color-notice-warning-line: var(--notice-warning-line);
+  --color-notice-warning-line-strong: var(--notice-warning-line-strong);
+  --color-notice-warning-text: var(--notice-warning-text);
+  --color-notice-warning-text-strong: var(--notice-warning-text-strong);
+  --color-notice-info: var(--notice-info);
+  --color-notice-info-line: var(--notice-info-line);
+  --color-notice-info-text: var(--notice-info-text);
+  --color-banner-info: var(--banner-info);
+  --color-banner-info-line: var(--banner-info-line);
+  --color-banner-info-text: var(--banner-info-text);
+  --color-hint-warning: var(--hint-warning);
+  --color-hint-warning-strong: var(--hint-warning-strong);
+  --color-hint-success: var(--hint-success);
+  --color-hint-info: var(--hint-info);
   --font-sans: var(--font-sans);
   --font-display: var(--font-display);
   --font-mono: var(--font-mono);
@@ -38,7 +131,7 @@
 
   --color-canvas: var(--white);
   --color-soft: var(--color-surface-soft);
-  --color-mutedbg: var(--color-border-subtle);
+  --color-mutedbg: var(--bg-readonly);
   --color-adornment: var(--color-surface-soft);
 
   --color-hairline: var(--color-border);
@@ -213,12 +306,15 @@ body,
 }
 
 /* shadcn semantic tokens → pointed at the Iris DS tokens (single source of truth). */
-:root {
+:root,
+.leaflet-marker-pane,
+.leaflet-overlay-pane,
+.ix-light {
   --background: var(--color-background);
   --foreground: var(--color-foreground);
-  --card: #ffffff;
+  --card: var(--bg-panel);
   --card-foreground: var(--color-foreground);
-  --popover: #ffffff;
+  --popover: var(--bg-overlay);
   --popover-foreground: var(--color-foreground);
   --primary: var(--color-primary);
   --primary-foreground: var(--color-on-primary);
@@ -227,18 +323,18 @@ body,
   --muted: var(--color-surface-soft);
   --muted-foreground: var(--color-muted);
   --accent: var(--color-primary-soft);
-  --accent-foreground: var(--color-primary);
+  --accent-foreground: var(--accent-text);
   --destructive: var(--status-danger);
   --border: var(--color-border);
   --input: var(--color-border-control);
-  --ring: var(--color-primary);
+  --ring: var(--focus-ring);
   --chart-1: var(--color-primary);
   --chart-2: #7C3AED;
   --chart-3: #0891B2;
   --chart-4: #D97706;
   --chart-5: #16A34A;
   --radius: 0.625rem;
-  --sidebar: #ffffff;
+  --sidebar: var(--bg-panel);
   --sidebar-foreground: var(--color-body);
   --sidebar-primary: var(--color-primary);
   --sidebar-primary-foreground: var(--color-on-primary);

@@ -69,7 +69,7 @@ function EndRow({ letter, label, plotted, text, onLocate }: EndRowProps) {
       <span
         aria-label={label}
         className={`mt-0.5 flex size-4 flex-none items-center justify-center rounded-full border border-foreground font-mono text-[10px] leading-none font-semibold ${
-          plotted ? 'bg-foreground text-white' : 'text-foreground'
+          plotted ? 'bg-segment-active text-on-accent' : 'text-foreground'
         }`}
       >
         {letter}

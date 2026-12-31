@@ -451,14 +451,14 @@ export function RoutePanel({
             >
               {look.done ? (
                 <span
-                  className="grid size-5 shrink-0 place-items-center rounded-full bg-success text-white"
+                  className="grid size-5 shrink-0 place-items-center rounded-full bg-success-fill text-on-accent"
                   aria-label="Delivered"
                   title="Delivered"
                 >
                   <Icon name="check" size={11} />
                 </span>
               ) : (
-                <span className="grid size-5 shrink-0 place-items-center rounded-full bg-primary text-[10px] font-bold text-white tabular-nums">
+                <span className="grid size-5 shrink-0 place-items-center rounded-full bg-primary text-[10px] font-bold text-on-accent tabular-nums">
                   {i + 1}
                 </span>
               )}
@@ -470,7 +470,7 @@ export function RoutePanel({
               >
                 <span className="flex min-w-0 items-center gap-1.5">
                   {look.next && (
-                    <span className="shrink-0 rounded bg-primary px-1 text-[9px] font-bold uppercase leading-[14px] tracking-wide text-white">
+                    <span className="shrink-0 rounded bg-primary px-1 text-[9px] font-bold uppercase leading-[14px] tracking-wide text-on-accent">
                       Next
                     </span>
                   )}

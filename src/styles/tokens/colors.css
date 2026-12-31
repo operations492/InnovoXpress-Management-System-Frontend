@@ -1,4 +1,7 @@
-:root {
+:root,
+.leaflet-marker-pane,
+.leaflet-overlay-pane,
+.ix-light {
   /* ============================================================
      INNOVO XPRESS — COLOR TOKENS · "Iris" identity
      Light-only, operations-first: lavender-grey surfaces + a single
@@ -8,15 +11,15 @@
 
   /* --- Primitives feeding the Tailwind @theme (src/index.css) --- */
   --white: #FFFFFF;
-  --body:  #45455C;   /* → Tailwind --color-body */
-  --muted: #7A7A93;   /* → Tailwind --color-muted */
+  --body:  var(--text-secondary);   /* → Tailwind --color-body */
+  --muted: var(--text-muted);   /* → Tailwind --color-muted */
 
   /* --- Iris (indigo) brand ramp --- */
-  --iris-50:  #ECEBFB;   /* soft tint: selected rows, active chips, header strips */
-  --iris-100: #DEDCF7;   /* soft primary border / disabled primary */
-  --iris-600: #4B3FCF;   /* primary brand / action */
-  --iris-700: #3D33B0;   /* hover */
-  --iris-800: #332A94;   /* active / press */
+  --iris-50:  var(--bg-selected);   /* soft tint: selected rows, active chips, header strips */
+  --iris-100: var(--accent-line);   /* soft primary border / disabled primary */
+  --iris-600: var(--accent-fill);   /* primary brand / action */
+  --iris-700: var(--accent-fill-hover);   /* hover */
+  --iris-800: var(--accent-fill-active);   /* active / press */
 
   /* --- Secondary status hue (route/drop · transit indicator) --- */
   --cyan-600: #0891B2;
@@ -25,28 +28,28 @@
      SEMANTIC TOKENS — the layer components use
      ============================================================ */
   /* primary / brand */
-  --color-primary:          #4B3FCF;
-  --color-primary-hover:    #3D33B0;
-  --color-primary-active:   #332A94;
-  --color-primary-disabled: #C9C5EC;
-  --color-primary-soft:     #ECEBFB;
-  --color-on-primary:       #FFFFFF;
+  --color-primary:          var(--accent-fill);
+  --color-primary-hover:    var(--accent-fill-hover);
+  --color-primary-active:   var(--accent-fill-active);
+  --color-primary-disabled: var(--accent-fill-disabled);
+  --color-primary-soft:     var(--bg-selected);
+  --color-on-primary:       var(--text-on-accent);
 
   /* surfaces (white cards sit on the lavender-grey canvas) */
-  --color-background:    #EFEFF5;  /* app canvas */
-  --color-surface-soft:  #F5F5FB;  /* input fill, hover fills, soft panels */
-  --color-border-subtle: #EEEEF6;  /* subtle dividers / muted fills */
+  --color-background:    var(--bg-canvas);  /* app canvas */
+  --color-surface-soft:  var(--bg-hover);  /* input fill, hover fills, soft panels */
+  --color-border-subtle: var(--line-subtle);  /* subtle dividers / muted fills */
 
   /* text */
-  --color-foreground:  #1A1A2E;  /* headings / strongest ink */
-  --color-body:        #45455C;  /* default body text */
-  --color-muted:       #7A7A93;  /* secondary / muted text */
-  --color-placeholder: #ADADC2;  /* placeholder / disabled / faint */
+  --color-foreground:  var(--text-primary);  /* headings / strongest ink */
+  --color-body:        var(--text-secondary);  /* default body text */
+  --color-muted:       var(--text-muted);  /* secondary / muted text */
+  --color-placeholder: var(--text-disabled);  /* placeholder / disabled / faint */
 
   /* borders */
-  --color-border:         #E6E6F0;  /* hairline borders & dividers */
-  --color-border-control: #D8D8E6;  /* input / button borders */
-  --color-ring:           #4B3FCF;  /* focus border/ring */
+  --color-border:         var(--line-default);  /* hairline borders & dividers */
+  --color-border-control: var(--line-control);  /* input / button borders */
+  --color-ring:           var(--focus-ring);  /* focus border/ring */
 
   /* status (consignment lifecycle accents) */
   --status-info:    #4B3FCF;  /* RECEIVED / PICKUP_RECEIVED — "New" */

@@ -2,6 +2,9 @@ import { useMemo } from 'react';
 import { AlertBell } from '@/components/alerts/AlertBell';
 import { useLocation, useNavigate } from 'react-router-dom';
 import logo from '@/assets/logo.png';
+import logoLight from '@/assets/logo-light.png';
+import { ThemeMenuItems } from '@/components/ThemeSwitch';
+import { useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import { Avatar, Icon } from '@/ui';
 import type { IconName } from '@/ui';
@@ -55,6 +58,7 @@ export function TopNav() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { user, signOut } = useAuth();
+  const { dark } = useTheme();
 
   /**
    * Hiding a tab is presentation, not security — the bundle is public and
@@ -114,7 +118,7 @@ export function TopNav() {
       {/* Brand */}
       <div className="flex items-center pr-4">
         {/* The wordmark is 385x72; 28px tall keeps it crisp inside the 58px bar. */}
-        <img src={logo} alt="Innovo Xpress" className="h-7 w-auto select-none" draggable={false} />
+        <img src={dark ? logoLight : logo} alt="Innovo Xpress" className="h-7 w-auto select-none" draggable={false} />
       </div>
 
       {/* Primary nav */}
@@ -129,7 +133,7 @@ export function TopNav() {
               className={cn(
                 'relative rounded-md px-3 py-2 text-[13.5px] font-medium transition-colors',
                 active
-                  ? 'text-primary after:absolute after:inset-x-3 after:-bottom-[11px] after:h-[2.5px] after:rounded-full after:bg-primary'
+                  ? 'text-primary after:absolute after:inset-x-3 after:-bottom-[11px] after:h-[2.5px] after:rounded-full after:bg-accent-mark'
                   : 'text-muted-foreground hover:bg-muted hover:text-foreground',
               )}
             >
@@ -148,7 +152,7 @@ export function TopNav() {
                   'relative flex items-center gap-1 rounded-md px-3 py-2 text-[13.5px] font-medium outline-none transition-colors',
                   'focus-visible:ring-2 focus-visible:ring-ring/50',
                   pathname.startsWith('/finance')
-                    ? 'text-primary after:absolute after:inset-x-3 after:-bottom-[11px] after:h-[2.5px] after:rounded-full after:bg-primary'
+                    ? 'text-primary after:absolute after:inset-x-3 after:-bottom-[11px] after:h-[2.5px] after:rounded-full after:bg-accent-mark'
                     : 'text-muted-foreground hover:bg-muted hover:text-foreground',
                 )}
               >
@@ -188,10 +192,12 @@ export function TopNav() {
             <span className="block font-mono text-[11px] font-normal text-muted-foreground">
               {user.email}
             </span>
-            <span className="mt-1 inline-block rounded-full bg-primary/10 px-2 py-0.5 text-[10.5px] font-medium text-primary">
+            <span className="mt-1 inline-block rounded-full bg-accent-tint px-2 py-0.5 text-[10.5px] font-medium text-primary">
               {user.role}
             </span>
           </DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          <ThemeMenuItems />
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => void signOut()}>
             <Icon name="logout" size={15} />

@@ -22,7 +22,7 @@ export function MapLegend({ mode, driver }: MapLegendProps) {
       <div className="flex items-center gap-2 rounded-lg border bg-card px-2.5 py-1.5 text-xs">
         <span
           aria-hidden
-          className="size-2.5 rounded-full"
+          className="ix-light size-2.5 rounded-full"
           style={{ background: driverColour(driver.colorIndex) }}
         />
         <span className="text-foreground">{driver.name}</span>
@@ -51,7 +51,7 @@ export function MapLegend({ mode, driver }: MapLegendProps) {
         <span key={status} className="flex items-center gap-1.5">
           <span
             aria-hidden
-            className="size-2.5 rounded-full"
+            className="ix-light size-2.5 rounded-full"
             style={{ background: STATUS_META[status].colorVar }}
           />
           <span className="text-muted-foreground">{STATUS_META[status].label}</span>

@@ -138,7 +138,7 @@ function Field({
 function LegTitle({ label, drop }: { label: string; drop?: boolean }) {
   return (
     <span className="inline-flex items-center gap-2">
-      <span className={drop ? 'size-2 rounded-full bg-cyan' : 'size-2 rounded-full bg-primary'} />
+      <span className={drop ? 'size-2 rounded-full bg-cyan' : 'size-2 rounded-full bg-accent-mark'} />
       {label}
     </span>
   );

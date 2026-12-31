@@ -93,7 +93,7 @@ const STATUS: Record<InvoiceStatusDto, { tone: ChipTone; label: string }> = {
  * xl. A rule sits only between neighbours, so each column says which edge it
  * draws at which width.
  */
-const SUM_COL = 'min-w-0 border-[#EEEEF6] px-5 py-4';
+const SUM_COL = 'min-w-0 border-line-subtle px-5 py-4';
 const SUM_EDGE = [
   '',
   'border-t md:border-t-0 md:border-l',
@@ -105,16 +105,16 @@ const DD = 'min-w-0 break-words font-medium text-foreground';
 
 /* The jobs table. */
 const TH =
-  'whitespace-nowrap border-b border-border bg-muted px-2.5 py-[9px] text-left text-[11.5px] font-semibold text-muted-foreground';
+  'whitespace-nowrap border-b border-border bg-table-strip px-2.5 py-[9px] text-left text-[11.5px] font-semibold text-muted-foreground';
 const TD =
-  'whitespace-nowrap border-b border-[#EEEEF6] px-2.5 py-[11px] align-top text-[13px] text-foreground';
+  'whitespace-nowrap border-b border-line-subtle px-2.5 py-[11px] align-top text-[13px] text-foreground';
 const TF =
   'whitespace-nowrap border-t border-border bg-muted px-2.5 py-[11px] text-[13px] font-bold text-foreground';
 const RIGHT = cn(NUM, 'text-right');
 /** Base, Services, Levy and Tax: shown only where there is room. The total always is. */
 const WIDE = 'hidden min-[1500px]:table-cell';
 /** The total stays pinned to the right edge while the other columns scroll under it. */
-const PIN = 'sticky right-0 z-[1] shadow-[-1px_0_0_#EEEEF6]';
+const PIN = 'sticky right-0 z-[1] shadow-[-1px_0_0_var(--line-subtle)]';
 
 export function InvoiceDetailPage() {
   const { invoiceId = '' } = useParams();
@@ -392,7 +392,7 @@ export function InvoiceDetailPage() {
      * screen allows (58px nav + 16px above + 16px below) and scrolls inside
      * itself. Below xl it stacks under the list at its natural height.
      */
-    <div className="mx-auto w-full max-w-[1720px] px-3 pb-6 pt-4 text-[13px] text-[#45455C] sm:px-6 sm:pt-5">
+    <div className="mx-auto w-full max-w-[1720px] px-3 pb-6 pt-4 text-[13px] text-body sm:px-6 sm:pt-5">
       {/* ------------------------------------------------------- header */}
       <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 items-start gap-2.5">
@@ -401,7 +401,7 @@ export function InvoiceDetailPage() {
             onClick={() => navigate('/finance/invoices')}
             aria-label="Back to invoices"
             title="Back to invoices"
-            className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-[9px] border border-transparent text-[#45455C] hover:border-border hover:bg-card"
+            className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-[9px] border border-transparent text-body hover:border-border hover:bg-card"
           >
             <Icon name="chevronLeft" size={16} />
           </button>
@@ -418,7 +418,7 @@ export function InvoiceDetailPage() {
               </Chip>
             </div>
             <p className="mt-[5px] text-muted-foreground">
-              <b className="font-semibold text-[#45455C]">
+              <b className="font-semibold text-body">
                 {inv.client.name} ({inv.client.code})
               </b>
               {` · ${plural(inv.lines.length, 'job', 'jobs')} · created ${momentLabel(inv.createdAt)}, ${businessClock(inv.createdAt)}`}
@@ -679,7 +679,7 @@ export function InvoiceDetailPage() {
 
       {/* The money difference is in the summary above; this says where it came from. */}
       {qs.quotedJobs > 0 && (
-        <p className="mt-3.5 flex items-center gap-[9px] rounded-[11px] border border-[#BAE6FD] bg-[#F0F9FF] px-3.5 py-[9px] text-[#0C4A6E]">
+        <p className="mt-3.5 flex items-center gap-[9px] rounded-[11px] border border-banner-info-line bg-banner-info px-3.5 py-[9px] text-banner-info-text">
           <Icon name="receipt" size={15} className="shrink-0" />
           <span>
             <b className="font-bold">{plural(qs.quotedJobs, 'job', 'jobs')}</b> priced from a quote
@@ -1037,7 +1037,7 @@ function SendInvoiceModal({
             onChange={(e) => setTo(e.target.value)}
           />
           {!inv.billTo.email && (
-            <span className="text-[11px] text-amber-700">
+            <span className="text-[11px] text-hint-warning-strong">
               This customer has no main email. Type one, or add it on the Clients page.
             </span>
           )}
@@ -1262,7 +1262,7 @@ function JobRow({
   onSelect: () => void;
 }) {
   const c = l.consignment;
-  const tint = selected ? 'bg-[#F5F4FE]' : 'group-hover:bg-[#F8F8FC]';
+  const tint = selected ? 'bg-row-selected' : 'group-hover:bg-row-hover';
   // A quoted job's total against what the card would charge; null when the
   // job is not quoted or the card has no price for it.
   const vsCard =
@@ -1364,7 +1364,7 @@ function JobRow({
           RIGHT,
           PIN,
           'pr-4 font-bold',
-          selected ? 'bg-[#F5F4FE]' : 'bg-card group-hover:bg-[#F8F8FC]',
+          selected ? 'bg-row-selected' : 'bg-card group-hover:bg-row-hover',
         )}
       >
         {fig(l.grandTotal)}
@@ -1642,7 +1642,7 @@ function AddJobsModal({
                           ) : (
                             priced.rateCardId === null && (
                               // Goes on at $0 to be priced by hand; say so beside the $0.
-                              <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                              <span className="ml-2 rounded bg-tag-attention px-1.5 py-0.5 text-[10px] font-medium text-tag-attention-text">
                                 No rate card
                               </span>
                             )
@@ -1654,10 +1654,10 @@ function AddJobsModal({
                         </span>
                       ) : priced && !priced.ok ? (
                         priced.problem && (
-                          <span className="block text-[10px] text-amber-700">{priced.problem}</span>
+                          <span className="block text-[10px] text-hint-warning-strong">{priced.problem}</span>
                         )
                       ) : priced?.ok && priced.warnings.length > 0 ? (
-                        <span className="block text-[10px] text-amber-700">
+                        <span className="block text-[10px] text-hint-warning-strong">
                           {priced.warnings.join(' · ')}
                         </span>
                       ) : null}

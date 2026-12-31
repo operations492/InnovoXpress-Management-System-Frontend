@@ -92,7 +92,7 @@ export function TaskGrid({
         <col style={size(ACTIONS_WIDTH)} />
       </colgroup>
       <thead className="sticky top-0 z-[2]">
-        <tr className="[&>th]:h-9 [&>th]:bg-background [&>th]:font-semibold">
+        <tr className="[&>th]:h-9 [&>th]:bg-table-head [&>th]:font-semibold">
           <th className="pl-3.5 text-left">
             <Checkbox checked={allChecked} onChange={onToggleAll} aria-label="Select all rows" style={{ display: 'flex' }} />
           </th>
@@ -162,11 +162,11 @@ export function TaskGrid({
                 data-state={picked ? 'selected' : undefined}
                 style={{ '--row-status': statusColorVar(t.status) } as CSSProperties}
                 className={cn(
-                  '[&>td]:h-12 [&>td]:border-b',
+                  '[&>td]:h-12 [&>td]:border-b [&>td]:border-row-line',
                   picked
-                    ? 'bg-primary-soft'
+                    ? 'bg-primary-soft hover:bg-row-picked-hover'
                     : isUrgent(t)
-                      ? 'bg-danger/[0.06] hover:bg-danger/10'
+                      ? 'bg-row-attention hover:bg-row-attention-hover'
                       : 'hover:bg-soft',
                 )}
               >

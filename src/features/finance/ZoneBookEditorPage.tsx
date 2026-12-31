@@ -346,7 +346,7 @@ function CodesPanel({ listId, zone, onChanged }: CodesPanelProps) {
               </span>
             )}
             {preview.conflicts.length > 0 && (
-              <span className="text-amber-600">
+              <span className="text-hint-warning">
                 Already taken —{' '}
                 {preview.conflicts.map((c) => `${c.code} is in "${c.zoneName}"`).join(', ')}.
                 Nothing will be saved until these are removed.
