@@ -10,7 +10,7 @@ import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-quer
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/state/AuthProvider';
 import { useToast } from '@/components/Toast';
-import { ApiError, api } from '@/lib/api';
+import { ApiError, api, type ShiftDto } from '@/lib/api';
 import { subscribeToAlerts } from '@/lib/alertsRealtime';
 import { orderChatKey } from '@/lib/chatCache';
 import {
@@ -43,6 +43,10 @@ import { DriverLocationModal } from '@/features/tasks/components/DriverLocationM
 import { DriverAssignPopover } from '@/features/tasks/components/DriverAssignPopover';
 import { ChangeStatusModal } from '@/features/tasks/components/ChangeStatusModal';
 import { AlertToasts } from '@/components/alerts/AlertToasts';
+import { playAlertTone } from '@/components/alerts/alertTone';
+import { SHIFT_NEWS, useShiftNeeds, type ShiftNeed } from '@/components/alerts/shiftPops';
+import { ShiftWindows } from '@/features/shifts/components/ShiftWindows';
+import { SHIFTS_KEY, useOpenShiftOf, useShiftsLive } from '@/features/shifts/live';
 import { useWindowOpen } from '@/components/ui/open-windows';
 
 /**
@@ -52,7 +56,7 @@ import { useWindowOpen } from '@/components/ui/open-windows';
  * stores, and so its Realtime subscription survives route changes. Operators
  * and admins only: for anyone else it renders its children and nothing else.
  *
- * It owns four things:
+ * It owns five things:
  *  - the alerts query (GET /api/alerts), refreshed by `ops:alerts` events and a
  *    slow poll underneath, because Realtime delivery is best-effort;
  *  - today's updates (GET /api/alerts/updates): completed pickups and deliveries,
@@ -60,6 +64,8 @@ import { useWindowOpen } from '@/components/ui/open-windows';
  *    changes;
  *  - which alerts and updates have popped up (once each and per re-announcement,
  *    never as a burst on sign-in or reload);
+ *  - the customer shifts that wait for somebody and what drivers did with theirs, in
+ *    the same stack and refreshed over the same channel;
  *  - the existing windows an alert opens — the order view, the driver's live
  *    location, the assign picker and Change status — so they work from any page.
  */
@@ -108,19 +114,32 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
   });
   const payload = useMemo(() => normalizeAlerts(query.data), [query.data]);
 
+  const { shifts, updates: shiftUpdates } = useShiftsLive().data ?? {};
+  const openShiftOf = useOpenShiftOf();
+
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
     // Coalesce a burst of events (a sweep that opens five alerts) into one refetch.
-    const invalidate = () => {
-      if (timer) return;
-      timer = setTimeout(() => {
-        timer = null;
-        void qc.invalidateQueries({ queryKey: ALERTS_KEY });
-      }, 300);
+    const soon = new Map<readonly string[], ReturnType<typeof setTimeout>>();
+    const readAgain = (queryKey: readonly string[]) => {
+      if (soon.has(queryKey)) return;
+      soon.set(
+        queryKey,
+        setTimeout(() => {
+          soon.delete(queryKey);
+          void qc.invalidateQueries({ queryKey });
+        }, 300),
+      );
     };
-    const unsubscribe = subscribeToAlerts({ onChange: invalidate, onSubscribed: invalidate });
+    const unsubscribe = subscribeToAlerts({
+      onChange: () => readAgain(ALERTS_KEY),
+      onShiftChange: () => readAgain(SHIFTS_KEY),
+      onSubscribed: () => {
+        readAgain(ALERTS_KEY);
+        readAgain(SHIFTS_KEY);
+      },
+    });
     return () => {
-      if (timer) clearTimeout(timer);
+      soon.forEach((timer) => clearTimeout(timer));
       unsubscribe();
     };
   }, [qc]);
@@ -222,11 +241,18 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
         .sort((a, b) => Number(isCritical(b.alert)) - Number(isCritical(a.alert)))
     );
   }, [pops, payload.open]);
-  const shownPops = useMemo(
+  const { needs, hide: hideShift } = useShiftNeeds(shifts);
+  // The Shifts page shows them itself, with its buttons just where the cards would lie.
+  const onShiftsPage = location.pathname === '/shifts';
+  const shiftNeeds = useMemo(() => (onShiftsPage ? [] : needs), [onShiftsPage, needs]);
+  /** The places go to requests for a shift, then to the alerts. */
+  const [shownRequests, shownPops] = useMemo(() => {
     // A newer alert takes the place of one nobody is reading: a list someone opened stays.
-    () => placed(waitingPops, MAX_POPS, (p) => (isCritical(p.alert) ? 0 : 2) + (held.has(p.pop.key) ? 0 : 1)),
-    [waitingPops, held],
-  );
+    const rank = (p: ShiftNeed | (typeof waitingPops)[number]) =>
+      'shift' in p ? -1 : (isCritical(p.alert) ? 0 : 2) + (held.has(p.pop.key) ? 0 : 1);
+    const shown = placed([...shiftNeeds.filter((n) => !n.issue), ...waitingPops], MAX_POPS, rank);
+    return [shown.filter((p) => 'shift' in p), shown.filter((p) => 'pop' in p)];
+  }, [shiftNeeds, waitingPops, held]);
 
   // --- updates ----------------------------------------------------------------
   const updatesQuery = useQuery({
@@ -239,7 +265,20 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
   });
   const news = useMemo(() => normalizeUpdates(updatesQuery.data), [updatesQuery.data]);
   /** The places the alerts leave free: an info pop-up never pushes an alert off the screen. Hidden ones take none. */
-  const infoRoom = MAX_POPS - (windowOpen ? 0 : shownPops.length);
+  const infoRoom = MAX_POPS - (windowOpen ? 0 : shownRequests.length + shownPops.length);
+  const showInfo = useCallback(
+    (keys: string[]) => {
+      if (keys.length === 0) return;
+      setInfoKeys((prev) => [...keys, ...prev]);
+      for (const key of keys) {
+        timers.current.set(
+          key,
+          setTimeout(() => hidePop(key), INFO_POP_MS),
+        );
+      }
+    },
+    [hidePop],
+  );
   const seenInfo = useRef<Set<string> | null>(null);
 
   useEffect(() => {
@@ -263,16 +302,19 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
       .filter((keys) => !keys.some((k) => seen.has(k)))
       .map(([first]) => first);
     // After a laptop wakes there may be dozens: the newest get the room there is.
-    const fresh = [...messages, ...completed].slice(0, infoRoom);
-    if (fresh.length === 0) return;
-    setInfoKeys((prev) => [...fresh, ...prev]);
-    for (const key of fresh) {
-      timers.current.set(
-        key,
-        setTimeout(() => hidePop(key), INFO_POP_MS),
-      );
-    }
-  }, [updatesQuery.isSuccess, news, infoRoom, hidePop, qc]);
+    showInfo([...messages, ...completed].slice(0, infoRoom));
+  }, [updatesQuery.isSuccess, news, infoRoom, showInfo, qc]);
+
+  // The same for the customer shifts: what is in the first answer is old news.
+  const seenShifts = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!shiftUpdates) return;
+    const seen = seenShifts.current;
+    seenShifts.current = new Set(shiftUpdates.map((u) => u.id));
+    if (seen === null) return;
+    const fresh = shiftUpdates.filter((u) => SHIFT_NEWS[u.kind] && !seen.has(u.id));
+    showInfo(fresh.slice(0, infoRoom).map((u) => u.id));
+  }, [shiftUpdates, infoRoom, showInfo]);
 
   const infoPops = useMemo(() => {
     const live = infoKeys.flatMap((key): InfoPop[] => {
@@ -280,10 +322,19 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
       if (update) return [{ key, type: 'update', update, held: held.has(key) }];
       // Read by a colleague, or followed by a newer one: this message is over.
       const message = news.messages.find((m) => messageKey(m) === key);
-      return message ? [{ key, type: 'message', message }] : [];
+      if (message) return [{ key, type: 'message', message }];
+      const shift = shiftUpdates?.find((u) => u.id === key);
+      return shift ? [{ key, type: 'shift', update: shift }] : [];
     });
     return placed(live, infoRoom, (p) => (held.has(p.key) ? 0 : 1));
-  }, [infoKeys, news, infoRoom, held]);
+  }, [infoKeys, news, shiftUpdates, infoRoom, held]);
+
+  // A problem with a shift can stand for hours, so it gets what all the others leave free
+  // and is back when they have faded.
+  const shownShifts = [
+    ...shownRequests,
+    ...shiftNeeds.filter((n) => n.issue).slice(0, infoRoom - infoPops.length),
+  ];
 
   // --- actions --------------------------------------------------------------
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -315,6 +366,7 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
   const [trackId, setTrackId] = useState<string | null>(null);
   const [assignId, setAssignId] = useState<string | null>(null);
   const [changeId, setChangeId] = useState<string | null>(null);
+  const [refusing, setRefusing] = useState<ShiftDto | null>(null);
 
   // A driver change made from an alert re-checks at once, so the alert closes now
   // rather than on the next 30 s sweep.
@@ -367,7 +419,7 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
   );
 
   const openChat = useCallback(
-    async (a: AlertDto) => {
+    async (a: Pick<AlertDto, 'driver'>) => {
       const userId = a.driver?.userId;
       if (!userId) {
         flash(`${a.driver?.name ?? 'This driver'} has no app login, so there is no chat.`);
@@ -422,6 +474,7 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
         setAssignId(id);
       },
       openChangeDriver,
+      openShiftOf,
       openChat,
     }),
     [
@@ -443,6 +496,7 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
       centreTab,
       run,
       openChangeDriver,
+      openShiftOf,
       openChat,
     ],
   );
@@ -450,7 +504,16 @@ function AlertsHost({ meId, children }: { meId: string; children: ReactNode }) {
   return (
     <AlertsContext.Provider value={value}>
       {children}
-      <AlertToasts />
+      <AlertToasts
+        shifts={shownShifts}
+        moreShifts={shiftNeeds.length - shownShifts.length}
+        onHideShift={hideShift}
+        onRefuseShift={setRefusing}
+      />
+      {/* Beside the cards, not in one: a colleague's answer takes the card away, not this window. */}
+      {refusing && (
+        <ShiftWindows open={{ kind: 'refuse', shift: refusing }} offset={0} onClose={() => setRefusing(null)} />
+      )}
       {viewId && (
         <HostedView
           // A different tab asked for while it is open starts the view afresh on it.
@@ -566,35 +629,4 @@ function HostedChangeDriver(props: { id: string; onClose: () => void; onDone: ()
 function isChatOpen(qc: QueryClient, consignmentId: string): boolean {
   const thread = qc.getQueryCache().find({ queryKey: orderChatKey(consignmentId) });
   return (thread?.getObserversCount() ?? 0) > 0;
-}
-
-/** A short two-note chime for a Critical pop-up. One tab plays it, not every open tab. */
-function playAlertTone() {
-  try {
-    const KEY = 'innovo.alerts.toneAt';
-    const now = Date.now();
-    if (now - Number(window.localStorage.getItem(KEY) ?? 0) < 2_000) return;
-    window.localStorage.setItem(KEY, String(now));
-    const Ctx =
-      window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!Ctx) return;
-    const ctx = new Ctx();
-    [880, 660].forEach((freq, i) => {
-      const start = ctx.currentTime + i * 0.18;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.value = freq;
-      gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(0.18, start + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.16);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(start);
-      osc.stop(start + 0.17);
-    });
-    setTimeout(() => void ctx.close(), 600);
-  } catch {
-    // Sound is a nicety; a blocked or missing audio device changes nothing else.
-  }
 }

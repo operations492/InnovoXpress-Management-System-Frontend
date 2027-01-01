@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react';
 import type { AlertDto, AlertsMeta, AlertSeverity, OrderMessageDto, UpdateDto } from '@/domain/alerts';
 import type { ViewTaskTab } from '@/features/tasks/components/ViewTaskModal';
+import type { ShiftDto, ShiftUpdateDto } from '@/lib/api';
 
 /* The alerts context lives apart from AlertsProvider so the pop-up and centre
    components can read it without importing the provider (no import cycle). */
@@ -21,7 +22,9 @@ export interface Pop {
 export type InfoPop =
   /** `held`: someone opened its list of orders, so it does not fade. */
   | { key: string; type: 'update'; update: UpdateDto; held: boolean }
-  | { key: string; type: 'message'; message: OrderMessageDto };
+  | { key: string; type: 'message'; message: OrderMessageDto }
+  /** What a driver did with a customer shift. */
+  | { key: string; type: 'shift'; update: ShiftUpdateDto };
 
 export type CentreTab = 'open' | 'mine' | 'resolved' | 'updates';
 
@@ -64,7 +67,10 @@ export interface AlertsValue {
   openAssign: (consignmentId: string) => void;
   /** For an order already under way: Change status, to give it another driver at the step it is on. */
   openChangeDriver: (consignmentId: string) => Promise<void>;
-  openChat: (a: AlertDto) => Promise<void>;
+  /** The customer shift of each driver who has one open. Read here once, not by every row that marks it. */
+  openShiftOf: ReadonlyMap<string, ShiftDto>;
+  /** With the driver of an alert or of a customer shift. */
+  openChat: (a: Pick<AlertDto, 'driver'>) => Promise<void>;
 }
 
 export const AlertsContext = createContext<AlertsValue | null>(null);

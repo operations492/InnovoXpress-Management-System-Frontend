@@ -21,6 +21,8 @@ const POSTCODE_RE = /^[A-Za-z]\d[A-Za-z][ -]?\d[A-Za-z]\d$/;
 const CODE_RE = /^[A-Za-z0-9]{2,6}$/;
 /** The backend's own email rule, copied so the two cannot disagree. */
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+/** Dollars, with at most two decimals. */
+const RATE_RE = /^\d{1,4}(\.\d{1,2})?$/;
 
 /** The address half of the form, structurally — keeps the helpers out of the schema's own inference. */
 type AddressPart = {
@@ -90,7 +92,16 @@ export const clientFormSchema = z
     lat: z.number().nullable(),
     lng: z.number().nullable(),
     instructions: z.string().trim().max(500),
+    billByHours: z.boolean(),
+    shiftHourlyRate: z.string().trim(),
   })
+  .refine(
+    (v) =>
+      !v.billByHours ||
+      v.shiftHourlyRate === '' ||
+      (RATE_RE.test(v.shiftHourlyRate) && Number(v.shiftHourlyRate) > 0),
+    { message: 'Type an amount like 45 or 45.50', path: ['shiftHourlyRate'] },
+  )
   .refine((v) => v.email !== '', {
     message: 'Main email is required — invoices are sent to it',
     path: ['email'],
@@ -125,4 +136,6 @@ export const EMPTY_CLIENT_FORM: ClientFormValues = {
   lat: null,
   lng: null,
   instructions: '',
+  billByHours: false,
+  shiftHourlyRate: '',
 };

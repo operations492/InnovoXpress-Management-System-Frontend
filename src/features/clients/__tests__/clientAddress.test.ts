@@ -32,6 +32,8 @@ function client(over: Partial<Client> = {}): Client {
     active: true,
     email: null,
     ccEmails: [],
+    billByHours: false,
+    shiftHourlyRate: null,
     usageCount: 0,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',

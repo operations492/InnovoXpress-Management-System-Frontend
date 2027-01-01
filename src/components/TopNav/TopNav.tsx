@@ -9,6 +9,8 @@ import { cn } from '@/lib/utils';
 import { Avatar, Icon } from '@/ui';
 import type { IconName } from '@/ui';
 import { useAuth } from '@/state/AuthProvider';
+import { shiftWarnings } from '@/domain/shifts';
+import { useServerNow, useShiftsLive } from '@/features/shifts/live';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -49,10 +51,30 @@ const NAV: NavEntry[] = [
   { key: 'dashboard', label: 'Dashboard', icon: 'grid', path: '/dashboard' },
   { key: 'consignments', label: 'Consignments', icon: 'package', path: '/tasks' },
   { key: 'drivers', label: 'Drivers', icon: 'users', path: '/drivers' },
+  { key: 'shifts', label: 'Shifts', icon: 'clock', path: '/shifts' },
   { key: 'chat', label: 'Chat', icon: 'message', path: '/chat' },
   { key: 'map', label: 'Map', icon: 'map', path: '/map' },
   { key: 'users', label: 'Users', icon: 'users', path: '/users', adminOnly: true },
 ];
+
+/** How many customer shifts need somebody. On the same clock as the warnings on their page. */
+function ShiftCount({ className }: { className?: string }) {
+  const live = useShiftsLive().data;
+  const now = useServerNow(live?.clockOffsetMs, 30_000);
+  const count = live?.shifts.filter((s) => shiftWarnings(s, now).length > 0).length ?? 0;
+  if (count === 0) return null;
+  return (
+    <span
+      title={`${count} ${count === 1 ? 'shift needs' : 'shifts need'} attention`}
+      className={cn(
+        'inline-grid h-[17px] min-w-[17px] place-items-center rounded-full bg-[var(--accent-fill)] px-1 align-middle text-[10px] font-bold leading-none text-on-accent',
+        className,
+      )}
+    >
+      {count > 99 ? '99+' : count}
+    </span>
+  );
+}
 
 export function TopNav() {
   const navigate = useNavigate();
@@ -72,7 +94,7 @@ export function TopNav() {
   return (
     <header className="sticky top-0 z-20 flex h-[58px] flex-none items-center gap-1 border-b bg-card px-3 sm:px-5">
       {/* Phones and portrait tablets: every destination behind one button.
-          The full row below needs about 900px, so it only shows from `lg`. */}
+          The full row below needs about 920px, so it only shows from `lg`. */}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
@@ -91,7 +113,8 @@ export function TopNav() {
               className={cn(pathname.startsWith(n.path) && 'font-semibold text-primary')}
             >
               <Icon name={n.icon} size={15} />
-              {n.label}
+              {n.label}{' '}
+              {n.key === 'shifts' && <ShiftCount className="ml-auto" />}
             </DropdownMenuItem>
           ))}
           {isAdmin && (
@@ -137,7 +160,8 @@ export function TopNav() {
                   : 'text-muted-foreground hover:bg-muted hover:text-foreground',
               )}
             >
-              {n.label}
+              {n.label}{' '}
+              {n.key === 'shifts' && <ShiftCount className="ml-0.5" />}
             </button>
           );
         })}

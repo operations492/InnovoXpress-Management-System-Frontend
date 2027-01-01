@@ -11,7 +11,7 @@ import type {
   SignatureTemplateDto,
   UpdateClientPayload,
 } from '@/lib/api';
-import { Button, ConfirmDialog, Input, Modal, Textarea } from '@/ui';
+import { Button, ConfirmDialog, Icon, Input, Modal, Switch, Textarea } from '@/ui';
 import { AddressField } from '@/features/tasks/components/AddressAutocomplete';
 
 import { addressFromForm, formFromClient, sameAddress } from '../clientAddress';
@@ -99,6 +99,7 @@ export function ClientFormDialog({
 
   const submit = handleSubmit(async (values) => {
     const address = addressFromForm(values);
+    const hourlyRate = values.shiftHourlyRate === '' ? null : Number(values.shiftHourlyRate);
 
     if (mode === 'create') {
       const created = await onCreate({
@@ -106,6 +107,7 @@ export function ClientFormDialog({
         code: values.code,
         email: values.email || null,
         ccEmails: parseEmails(values.ccEmails),
+        ...(values.billByHours ? { billByHours: true, shiftHourlyRate: hourlyRate } : {}),
         ...(address ? { address } : {}),
       });
       if (created) onClose();
@@ -122,6 +124,9 @@ export function ClientFormDialog({
     if ((values.email || null) !== (client.email ?? null)) patch.email = values.email || null;
     const cc = parseEmails(values.ccEmails);
     if (cc.join(',') !== (client.ccEmails ?? []).join(',')) patch.ccEmails = cc;
+    if (values.billByHours !== (client.billByHours ?? false)) patch.billByHours = values.billByHours;
+    // Switched off, its rate stays as it was, for when it is switched on again.
+    if (values.billByHours && hourlyRate !== client.shiftHourlyRate) patch.shiftHourlyRate = hourlyRate;
     if (!sameAddress(address, client.address)) patch.address = address;
 
     if (Object.keys(patch).length === 0) {
@@ -196,6 +201,31 @@ export function ClientFormDialog({
               {...text('ccEmails')}
             />
           </Field>
+        </Section>
+
+        <Section title="Driver shifts">
+          <label className="flex cursor-pointer items-center gap-3.5 rounded-lg border px-3.5 py-3">
+            <Icon name="clock" size={20} className="shrink-0 text-primary" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold text-foreground">Bill by driver hours</span>
+              <span className="block text-xs text-muted-foreground">
+                Drivers can work whole shifts for this customer, who pays for the hours.
+              </span>
+            </span>
+            <Switch
+              checked={v.billByHours}
+              onChange={(e) => setValue('billByHours', e.target.checked, { shouldDirty: true })}
+            />
+          </label>
+          {v.billByHours && (
+            <Field
+              label="Hourly rate ($)"
+              error={errors.shiftHourlyRate?.message}
+              hint="Can stay empty, but an invoice with driver hours cannot be approved without a rate."
+            >
+              <Input inputMode="decimal" placeholder="45.50" {...text('shiftHourlyRate')} />
+            </Field>
+          )}
         </Section>
 
         <Section

@@ -22,6 +22,9 @@ import {
 } from '@/ui';
 import { cn } from '@/lib/utils';
 import { PHONE_QUERY, useMediaQuery } from '@/lib/useMediaQuery';
+import type { ShiftDto } from '@/lib/api';
+import { DriverShiftTag } from '@/components/DriverShiftTag';
+import { useOpenShiftOf } from '@/features/shifts/live';
 import { useDriversStore } from '@/store/DriversProvider';
 import {
   DRIVER_TABS,
@@ -84,20 +87,33 @@ const NONE = <span className="text-muted-foreground">–</span>;
 const TAG =
   'inline-flex h-[22px] shrink-0 items-center gap-1 rounded-[4px] px-2 text-xs font-semibold';
 
-function DriverIdentity({ driver: d, className }: { driver: Driver; className?: string }) {
+function DriverIdentity({
+  driver: d,
+  shift,
+  className,
+}: {
+  driver: Driver;
+  /** The customer shift they have open. */
+  shift?: ShiftDto;
+  className?: string;
+}) {
   return (
     <span className={cn('flex items-center gap-2.5', className)}>
       <Avatar name={d.name} src={d.photoUrl} size={30} />
-      <span className="flex min-w-0 items-center gap-x-2.5 gap-y-1 max-md:flex-wrap">
-        <span className="truncate font-medium" title={d.name}>
-          {d.name}
-        </span>
-        {d.inHouse && (
-          <span className={cn(TAG, 'bg-primary-soft text-primary')}>
-            <Icon name="truck" size={13} />
-            In-house
+      <span className="flex min-w-0 flex-col">
+        <span className="flex min-w-0 items-center gap-x-2.5 gap-y-1 max-md:flex-wrap">
+          <span className="truncate font-medium" title={d.name}>
+            {d.name}
           </span>
-        )}
+          {d.inHouse && (
+            <span className={cn(TAG, 'bg-primary-soft text-primary')}>
+              <Icon name="truck" size={13} />
+              In-house
+            </span>
+          )}
+        </span>
+        {/* Under the name: beside it there is no room for both. */}
+        {shift && <DriverShiftTag shift={shift} />}
       </span>
     </span>
   );
@@ -162,7 +178,15 @@ function CardDetail({ label, children }: { label: string; children: ReactNode })
  * One driver as a card. Phones get these instead of the table, because a table this wide
  * pushes the details and every row action off-screen to the right.
  */
-function DriverCard({ driver: d, actions }: { driver: Driver; actions: ReactNode }) {
+function DriverCard({
+  driver: d,
+  shift,
+  actions,
+}: {
+  driver: Driver;
+  shift?: ShiftDto;
+  actions: ReactNode;
+}) {
   return (
     <li
       className={cn(
@@ -171,7 +195,7 @@ function DriverCard({ driver: d, actions }: { driver: Driver; actions: ReactNode
       )}
     >
       <div className="flex items-start gap-2">
-        <DriverIdentity driver={d} className="min-w-0 flex-1 text-sm" />
+        <DriverIdentity driver={d} shift={shift} className="min-w-0 flex-1 text-sm" />
         <ShiftBadge driver={d} />
       </div>
       <div className="mt-2 flex flex-col gap-1">
@@ -192,6 +216,7 @@ function DriverCard({ driver: d, actions }: { driver: Driver; actions: ReactNode
 export function DriversPage() {
   const store = useDriversStore();
   const actions = useDriverActions();
+  const shiftOf = useOpenShiftOf();
   // True below 768px; false in jsdom, so tests keep exercising the table.
   const phone = useMediaQuery(PHONE_QUERY);
   const narrow = useMediaQuery(NARROW_QUERY);
@@ -322,7 +347,11 @@ export function DriversPage() {
 
   // The driver's column takes the width the others leave.
   const columns: ColumnDef<Driver>[] = [
-    { key: 'name', header: 'Driver', render: (d) => <DriverIdentity driver={d} /> },
+    {
+      key: 'name',
+      header: 'Driver',
+      render: (d) => <DriverIdentity driver={d} shift={shiftOf.get(d.id)} />,
+    },
     {
       key: 'code',
       header: 'External ID',
@@ -479,7 +508,12 @@ export function DriversPage() {
           ) : (
             <ul className="flex flex-col gap-2">
               {pageRows.map((d) => (
-                <DriverCard key={d.id} driver={d} actions={renderActions(d)} />
+                <DriverCard
+                  key={d.id}
+                  driver={d}
+                  shift={shiftOf.get(d.id)}
+                  actions={renderActions(d)}
+                />
               ))}
             </ul>
           )}

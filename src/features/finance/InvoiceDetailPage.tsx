@@ -24,6 +24,7 @@ import {
 } from '@/lib/api';
 import { useAuth } from '@/state/AuthProvider';
 import { businessClock, businessDate, formatInZone } from '@/domain/businessTime';
+import { hms } from '@/domain/shifts';
 import { statusLabel } from '@/domain/status';
 import { signedMoney } from '@/features/quotes/format';
 import { RANGES, rangeFor, type RangeKey } from './dateRanges';
@@ -39,6 +40,10 @@ import {
   diffTone,
   type ChipTone,
 } from './components/invoice-panel/invoiceUi';
+import { PIN, RIGHT, TD, TF, TH } from './components/invoiceTable';
+import { InvoiceShifts } from './components/invoice-shifts/InvoiceShifts';
+import { invoiceCounts } from './components/invoice-shifts/shiftMoney';
+import { useShiftCandidates } from './components/invoice-shifts/useShiftCandidates';
 import { useJobPricing } from './hooks/useJobPricing';
 import { WaitBreakdown, combinedWait } from './components/WaitBreakdown';
 import { priceChangesOf, repricedNote } from './priceChanges';
@@ -104,17 +109,8 @@ const DT = 'text-muted-foreground';
 const DD = 'min-w-0 break-words font-medium text-foreground';
 
 /* The jobs table. */
-const TH =
-  'whitespace-nowrap border-b border-border bg-table-strip px-2.5 py-[9px] text-left text-[11.5px] font-semibold text-muted-foreground';
-const TD =
-  'whitespace-nowrap border-b border-line-subtle px-2.5 py-[11px] align-top text-[13px] text-foreground';
-const TF =
-  'whitespace-nowrap border-t border-border bg-muted px-2.5 py-[11px] text-[13px] font-bold text-foreground';
-const RIGHT = cn(NUM, 'text-right');
 /** Base, Services, Levy and Tax: shown only where there is room. The total always is. */
 const WIDE = 'hidden min-[1500px]:table-cell';
-/** The total stays pinned to the right edge while the other columns scroll under it. */
-const PIN = 'sticky right-0 z-[1] shadow-[-1px_0_0_var(--line-subtle)]';
 
 export function InvoiceDetailPage() {
   const { invoiceId = '' } = useParams();
@@ -141,6 +137,8 @@ export function InvoiceDetailPage() {
   const inv = invoice.data;
   const locked = inv?.status === 'APPROVED';
   const open = inv?.status === 'OPEN';
+  // Asked only while shifts can still be added.
+  const shiftsToBill = useShiftCandidates(inv?.client.id ?? '', {}, open).data;
 
   // Keep a job selected so the right pane is never pointlessly empty.
   useEffect(() => {
@@ -366,7 +364,19 @@ export function InvoiceDetailPage() {
 
   const line = inv.lines.find((l) => l.id === selected) ?? null;
   const hasLines = inv.lines.length > 0;
-  const subTotal = inv.baseTotal + inv.serviceTotal + inv.levyTotal;
+  const shifts = inv.shiftLines ?? [];
+  const hasShifts = shifts.length > 0;
+  // Other customers see nothing about shifts.
+  const paysByHour =
+    open &&
+    shiftsToBill !== undefined &&
+    (shiftsToBill.billByHours || shiftsToBill.data.length > 0);
+  const showShifts = hasShifts || paysByHour;
+  const missingRate = shifts.some((l) => l.hourlyRate === null);
+  const subTotal = inv.baseTotal + inv.serviceTotal + inv.levyTotal + (inv.shiftTotal ?? 0);
+  // The invoice's tax and total hold the shifts too; the jobs table adds up its own rows.
+  const jobsOnly = (whole: number, of: 'taxAmount' | 'grandTotal') =>
+    (cents(whole) - cents(shifts.reduce((sum, l) => sum + l[of], 0))) / 100;
   // Quoted prices that differ from the rate card: approving them is a
   // decision, so they are put in front of whoever approves.
   const changes = priceChangesOf(inv);
@@ -421,7 +431,7 @@ export function InvoiceDetailPage() {
               <b className="font-semibold text-body">
                 {inv.client.name} ({inv.client.code})
               </b>
-              {` · ${plural(inv.lines.length, 'job', 'jobs')} · created ${momentLabel(inv.createdAt)}, ${businessClock(inv.createdAt)}`}
+              {` · ${invoiceCounts(inv.lines.length, shifts.length)} · created ${momentLabel(inv.createdAt)}, ${businessClock(inv.createdAt)}`}
               {inv.createdBy && ` by ${inv.createdBy.email}`}
             </p>
           </div>
@@ -438,7 +448,9 @@ export function InvoiceDetailPage() {
                 // why every toggle used to send OPEN and nothing ever closed.
                 onChange={(e) => setStatus.mutate(e.target.checked ? 'OPEN' : 'CLOSED')}
               />
-              {open ? 'Open — jobs can be added' : 'Closed — no more jobs'}
+              {open
+                ? `Open — jobs ${showShifts ? 'and shifts ' : ''}can be added`
+                : `Closed — no more jobs${showShifts ? ' or shifts' : ''}`}
             </label>
           )}
           <Button
@@ -459,11 +471,11 @@ export function InvoiceDetailPage() {
             variant="utility"
             size="md"
             leadingIcon={<Icon name="mail" size={15} />}
-            disabled={!locked || !hasLines}
+            disabled={!locked || !(hasLines || hasShifts)}
             title={
               !locked
                 ? 'Approve & lock the invoice first: customers only receive final numbers'
-                : !hasLines
+                : !(hasLines || hasShifts)
                   ? 'There are no consignments on this invoice'
                   : undefined
             }
@@ -485,11 +497,22 @@ export function InvoiceDetailPage() {
               variant="primary"
               size="md"
               leadingIcon={<Icon name="check" size={15} />}
-              disabled={startApprove.isPending || approve.isPending || !hasLines}
+              disabled={
+                startApprove.isPending ||
+                approve.isPending ||
+                !(hasLines || hasShifts) ||
+                missingRate
+              }
               onClick={() => startApprove.mutate()}
             >
               Approve &amp; lock
             </Button>
+          )}
+          {!locked && missingRate && (
+            // A line of its own that adds no width, so the buttons stay where they are.
+            <p className="-mr-2 w-0 min-w-full text-[12px] text-hint-warning-strong sm:text-right">
+              Set the rate of every shift to approve
+            </p>
           )}
         </div>
       </div>
@@ -592,20 +615,32 @@ export function InvoiceDetailPage() {
         <div className={cn(SUM_COL, SUM_EDGE[2])}>
           <Label>Contents</Label>
           <dl className="grid grid-cols-[88px_minmax(0,1fr)] gap-x-3 gap-y-[7px]">
-            <dt className={DT}>Jobs</dt>
-            <dd className={DD}>{inv.consignmentCount}</dd>
-            <dt className={DT}>Items</dt>
-            <dd className={DD}>{plural(inv.totalQty, 'piece', 'pieces')}</dd>
-            <dt className={DT}>Weight</dt>
-            <dd className={DD}>
-              {weightLb > 0 ? (
-                `${Number(weightLb.toFixed(2))} lb`
-              ) : (
-                <>
-                  — <span className="font-normal text-muted-foreground">not recorded</span>
-                </>
-              )}
-            </dd>
+            {(hasLines || !hasShifts) && (
+              <>
+                <dt className={DT}>Jobs</dt>
+                <dd className={DD}>{inv.consignmentCount}</dd>
+                <dt className={DT}>Items</dt>
+                <dd className={DD}>{plural(inv.totalQty, 'piece', 'pieces')}</dd>
+                <dt className={DT}>Weight</dt>
+                <dd className={DD}>
+                  {weightLb > 0 ? (
+                    `${Number(weightLb.toFixed(2))} lb`
+                  ) : (
+                    <>
+                      — <span className="font-normal text-muted-foreground">not recorded</span>
+                    </>
+                  )}
+                </dd>
+              </>
+            )}
+            {hasShifts && (
+              <>
+                <dt className={DT}>Driver shifts</dt>
+                <dd className={DD}>{shifts.length}</dd>
+                <dt className={DT}>Billed hours</dt>
+                <dd className={DD}>{hms(shifts.reduce((sum, l) => sum + l.billedSeconds, 0))}</dd>
+              </>
+            )}
             <dt className={DT}>Currency</dt>
             <dd className={DD}>{inv.currency}</dd>
             <dt className={DT}>Tax rate</dt>
@@ -629,6 +664,7 @@ export function InvoiceDetailPage() {
           ) : (
             inv.levyBreakdown.map((l) => <SumRow key={l.pct} label={l.label} value={l.amount} />)
           )}
+          {hasShifts && <SumRow label="Driver shifts" value={inv.shiftTotal} />}
           <SumRow label="Subtotal" value={subTotal} />
           <SumRow label={taxDiffers ? 'Tax' : `Tax ${inv.taxPct}%`} value={inv.taxTotal} />
           {/* Taken off the total after tax, so it sits below Tax and above what is payable. */}
@@ -768,11 +804,11 @@ export function InvoiceDetailPage() {
                     <td className={cn(TF, RIGHT, WIDE)}>{fig(inv.baseTotal)}</td>
                     <td className={cn(TF, RIGHT, WIDE)}>{fig(inv.serviceTotal)}</td>
                     {showLevy && <td className={cn(TF, RIGHT, WIDE)}>{fig(inv.levyTotal)}</td>}
-                    <td className={cn(TF, RIGHT, WIDE)}>{fig(inv.taxTotal)}</td>
+                    <td className={cn(TF, RIGHT, WIDE)}>{fig(jobsOnly(inv.taxTotal, 'taxAmount'))}</td>
                     {/* The sum of the job totals above it — before the invoice
                         discount, which is taken off the whole and shown in the summary. */}
                     <td className={cn(TF, RIGHT, PIN, 'pr-4')}>
-                      {fig(inv.totalBeforeDiscount ?? inv.grandTotal)}
+                      {fig(jobsOnly(inv.totalBeforeDiscount ?? inv.grandTotal, 'grandTotal'))}
                     </td>
                   </tr>
                 </tfoot>
@@ -781,7 +817,7 @@ export function InvoiceDetailPage() {
           ) : (
             <p className="px-4 py-6 text-[12.5px] text-muted-foreground">
               No jobs on this invoice.
-              {open ? ' Press Add jobs.' : ' Re-open it to add some.'}
+              {open ? ' Press Add jobs.' : hasShifts ? '' : ' Re-open it to add some.'}
             </p>
           )}
 
@@ -824,6 +860,15 @@ export function InvoiceDetailPage() {
           </aside>
         )}
       </div>
+
+      {showShifts && (
+        <InvoiceShifts
+          inv={inv}
+          waiting={shiftsToBill?.data.length}
+          landed={landed}
+          failed={failed}
+        />
+      )}
 
       <AddJobsModal
         open={adding}

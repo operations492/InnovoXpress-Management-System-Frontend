@@ -10,6 +10,7 @@ import { businessDate } from '@/domain/businessTime';
 import { RANGES, rangeFor, type RangeKey } from './dateRanges';
 import { useJobPricing, type JobPricing } from './hooks/useJobPricing';
 import { WaitBreakdown, combinedWait } from './components/WaitBreakdown';
+import { invoiceCounts } from './components/invoice-shifts/shiftMoney';
 
 /*
  * Every customer invoice, and the button that makes one.
@@ -201,7 +202,8 @@ export function InvoicesPage() {
                     </span>
                   )}
                   <span className="ml-2 text-[10px] text-muted-foreground">
-                    {inv.consignmentCount} job{inv.consignmentCount === 1 ? '' : 's'}
+                    {invoiceCounts(inv.consignmentCount, inv.shiftCount)}
+                    {inv.shiftCount > 0 && ` (${money(inv.shiftTotal)})`}
                   </span>
                 </span>
                 <span className="text-right font-mono">{money(inv.baseTotal)}</span>
@@ -263,6 +265,7 @@ function InvoiceCard({ inv, onOpen }: { inv: InvoiceRow; onOpen: () => void }) {
     ['Base', inv.baseTotal],
     ['Services', inv.serviceTotal],
     ['Levy', inv.levyTotal],
+    ...(inv.shiftCount > 0 ? [['Shifts', inv.shiftTotal] as const] : []),
     ['Tax', inv.taxTotal],
   ] as const;
 
@@ -306,15 +309,14 @@ function InvoiceCard({ inv, onOpen }: { inv: InvoiceRow; onOpen: () => void }) {
 
       <span className="flex w-full items-end justify-between gap-2">
         <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">
-          {day(inv.invoiceDate)} · {inv.consignmentCount} job
-          {inv.consignmentCount === 1 ? '' : 's'}
+          {day(inv.invoiceDate)} · {invoiceCounts(inv.consignmentCount, inv.shiftCount)}
         </span>
         <span className="shrink-0 font-mono text-[16px] font-semibold text-foreground">
           {money(inv.grandTotal)}
         </span>
       </span>
 
-      <span className="grid w-full grid-cols-4 gap-2 border-t pt-1.5 font-mono text-[10px] text-muted-foreground">
+      <span className="grid w-full auto-cols-fr grid-flow-col gap-2 border-t pt-1.5 font-mono text-[10px] text-muted-foreground">
         {parts.map(([label, n]) => (
           <span key={label} className="flex min-w-0 flex-col">
             <span className="uppercase tracking-[0.08em]">{label}</span>
@@ -582,6 +584,12 @@ function NewInvoiceModal({
             {candidates.isFetching ? 'Loading…' : 'Refresh'}
           </Button>
         </div>
+
+        {pickedClient?.billByHours && (
+          <p className="text-[12px] text-muted-foreground">
+            {pickedClient.name} pays by the hour. Create the invoice, then press Add shifts on it.
+          </p>
+        )}
 
         {rangeError ? (
           <p className="py-6 text-center text-[12px] text-destructive">{rangeError}</p>

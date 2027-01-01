@@ -2,7 +2,9 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Avatar, Button, Checkbox, Modal } from '@/ui';
+import { DriverShiftTag } from '@/components/DriverShiftTag';
 import { useToast } from '@/components/Toast';
+import { useAlerts } from '@/store/alertsContext';
 import { cn } from '@/lib/utils';
 import { mainNumber } from '@/domain/format';
 import { newClientMessageId } from '@/lib/chatCache';
@@ -189,6 +191,7 @@ function RouteWindow({ orders, onClose, onDone }: Omit<CreateRouteModalProps, 'o
   // Only on-shift drivers: the API refuses anyone else with a 409, and offering a
   // name that cannot be chosen is worse than a shorter list.
   const driversQuery = useMapDrivers();
+  const shiftOf = useAlerts()?.openShiftOf;
   const available = useMemo(
     () => (driversQuery.data ?? []).filter((d) => d.active && d.onShift),
     [driversQuery.data],
@@ -425,6 +428,7 @@ function RouteWindow({ orders, onClose, onDone }: Omit<CreateRouteModalProps, 'o
                     </span>
                     <Avatar name={d.name} size={28} />
                     <span className="ix-clip flex-1 text-[13px] text-foreground">{d.name}</span>
+                    {shiftOf?.get(d.id) && <DriverShiftTag shift={shiftOf.get(d.id)!} />}
                     <span className="shrink-0 text-[11px] text-muted-foreground">
                       {d.assignedCount} active
                     </span>

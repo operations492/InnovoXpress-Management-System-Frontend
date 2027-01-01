@@ -276,6 +276,46 @@ describe('ranked mode', () => {
     expect(row).toBeDisabled();
   });
 
+  it('marks a driver with a customer shift open, and still lets them be picked', async () => {
+    const startedAt = new Date().toISOString();
+    const others = globalThis.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) =>
+        String(input).includes('/api/customer-shifts/live')
+          ? json({
+              data: {
+                now: startedAt,
+                shifts: [
+                  {
+                    id: 's1',
+                    status: 'RUNNING',
+                    client: { id: 'dyn', name: 'Dynacare' },
+                    driver: { id: 'd1', name: 'Bilal Ahmed', active: true },
+                    startedAt,
+                    issue: null,
+                  },
+                ],
+                updates: [],
+                toBill: 0,
+              },
+            })
+          : others(input),
+      ),
+    );
+    const onAssign = vi.fn();
+    open({ onAssign });
+
+    const row = await screen.findByRole('button', { name: /Bilal Ahmed/i });
+    expect(await within(row).findByText('Dynacare shift')).toHaveAttribute(
+      'title',
+      expect.stringMatching(/^Started at \d+:\d\d:\d\d [AP]M$/),
+    );
+    await userEvent.click(row);
+    await userEvent.click(screen.getByRole('button', { name: 'Assign' }));
+    expect(onAssign).toHaveBeenCalledWith('d1');
+  });
+
   it('renders the map beside the list', async () => {
     open();
     expect(await screen.findByTestId('proximity-map')).toBeInTheDocument();
