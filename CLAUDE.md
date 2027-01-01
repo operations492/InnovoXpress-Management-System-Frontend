@@ -48,7 +48,7 @@ src/
   store/                   server state (TasksProvider, AlertsProvider, DispatchRealtimeProvider, …) — Query lives here
   domain/                  FRAMEWORK-FREE: types, status machine, mappers, trail cleaning
   lib/                     api.ts, supabase.ts, queryClient.ts, geocode.ts, singleFlight.ts, dashboardCache.ts, the realtime subscriptions
-  features/                dashboard · tasks (+ import) · opsLog · quotes · clients · drivers · users · auth · chat · map · finance
+  features/                dashboard · tasks (+ import) · opsLog · quotes · clients · drivers · shifts · users · auth · chat · map · finance
   components/alerts/       the bell and Alert Centre, alert cards, pop-ups
   components/ThemeSwitch   System / Light / Dark, in the user menu and on the sign-in page (`lib/theme.ts`)
   components/map/          MapCanvas · FitBounds · InvalidateOnResize · RectangleSelect · markers
@@ -121,11 +121,25 @@ src/
   and `headerMatcher` with the order import. `driverImport.ts` decides who is there already: by email, else External
   ID, else phone **and** name (a phone alone can be shared or handed on, so Review only says whose it is). Skip is the
   default, and Update never touches the email or the password.
+- **Shifts** (`/shifts`, `features/shifts/`, operator+) — drivers who work whole shifts at a customer billed by the
+  hour (Dynacare; **Bill by driver hours** in the client form, admin). Four tabs in the Drivers shell: Waiting,
+  Running, Ended, Closed. The details show where the driver started, ended and is now, on a map. **It is not the
+  sign-in** ("On shift"), and it blocks no order.
+  - **One read feeds everything**: `useShiftsLive()` (`GET /api/customer-shifts/live`, every 60 s and after
+    `shifts.changed` on the alerts channel) gives the Waiting and Running tabs, the number in the menu, the pop-ups and
+    the "Dynacare shift" tags. A tag reads `useAlerts()?.openShiftOf`; never start a query per row.
+  - **Time is exact to the second**: `clockSeconds` and `shiftSeconds` in `domain/shifts.ts`, and seconds in every field. Nothing is
+    rounded but the money, and the server does that. Running times count on the server's clock (`useServerNow`).
+  - Every step goes through `useShiftActions`, every reason window through `ShiftWindows` (the pop-ups use it too).
+  - Pop-ups: a request for approval and a reported problem stay until somebody acts, except on the Shifts page itself;
+    what a driver did fades. Places go to requests, alerts, fading cards, then problems.
+  - **On an invoice** (`features/finance/components/invoice-shifts/`, admin): **Add shifts** and the Driver shifts
+    block. Operators never get a rate or an amount from the server, so do not show one on the Shifts page.
 - **Finance (Clients included, now at `/finance/clients`; `/clients` redirects) and `/users` are
   admin-only.** `App.tsx` nests them under one `AdminOnlyRoute` (`src/app/`), which shows "Not
   available" to anyone else, and `TopNav` hides the Finance dropdown/phone section and Users from
   non-admins. That is presentation — the backend refuses operators with a 403. Operators keep
-  the Dashboard, Consignments (Quick quote included), Drivers, Map and Chat.
+  the Dashboard, Consignments (Quick quote included), Drivers, Shifts, Map and Chat.
 - **`/chat`** — spaces and direct messages, operator+. `ChatProvider` subscribes to a per-user Realtime
   inbox (`chat:<uid>:inbox`); `chatCache.ts` patches messages into the cache because a chat event carries
   the whole message.

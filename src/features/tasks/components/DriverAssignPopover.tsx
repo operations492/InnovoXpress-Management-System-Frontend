@@ -23,6 +23,8 @@ import { Avatar, Button, Icon, Modal } from '@/ui';
 import { cn } from '@/lib/utils';
 import { formatDistance } from '@/domain/trail';
 import type { DriverRouteDto, NearestDriverDto } from '@/lib/api';
+import { DriverShiftTag } from '@/components/DriverShiftTag';
+import { useAlerts } from '@/store/alertsContext';
 import { useDrivers } from '../hooks/useDrivers';
 import { useNearestDrivers } from '../hooks/useNearestDrivers';
 import { useDriverRoute } from '../hooks/useDriverRoute';
@@ -405,6 +407,16 @@ export function DriverAssignPopover({
 
 /* ------------------------------------------------------------------ */
 
+/** The customer shift they have open: only to know, they can still be picked. */
+function ShiftMark({ driverId }: { driverId: string }) {
+  const shift = useAlerts()?.openShiftOf.get(driverId);
+  return shift ? (
+    <span className="mt-1 flex">
+      <DriverShiftTag shift={shift} />
+    </span>
+  ) : null;
+}
+
 function DriverRow({
   row,
   rank,
@@ -465,6 +477,7 @@ function DriverRow({
           </span>
           <span className="text-[11px] text-muted-foreground">{row.load} active</span>
         </div>
+        <ShiftMark driverId={row.id} />
       </div>
 
       {showTimes && (

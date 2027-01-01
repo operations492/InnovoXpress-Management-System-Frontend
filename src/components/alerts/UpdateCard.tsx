@@ -17,6 +17,7 @@ import { OrdersFact } from './AlertCard';
 /*
  * Info: something went right, or a driver wrote. There is nothing to claim,
  * snooze or dismiss, so these are not alerts, and never carry role="alert".
+ * The customer shifts (ShiftCards) use the same frame.
  */
 
 /** Pickups or deliveries completed together: a pop-up, or a row of the Updates tab. */
@@ -39,7 +40,7 @@ export function UpdateCard({
     <InfoFrame
       icon={u.kind === 'PICKUP_COMPLETED' ? 'package' : 'check'}
       title={UPDATE_TITLE[u.kind]}
-      at={u.at}
+      when={businessClock(u.at)}
       toast={toast}
       onClose={onClose}
     >
@@ -71,7 +72,7 @@ export function MessageCard({
 }) {
   const ours = secondNumber(m);
   return (
-    <InfoFrame icon="message" title={messageTitle(m)} at={m.lastMessageAt} toast onClose={onClose}>
+    <InfoFrame icon="message" title={messageTitle(m)} when={businessClock(m.lastMessageAt)} toast onClose={onClose}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
         <span className="font-mono text-[12.5px] font-medium text-foreground">{mainNumber(m)}</span>
         {ours && <span className="font-mono text-[11px] text-muted-foreground">{ours}</span>}
@@ -90,36 +91,49 @@ export function MessageCard({
   );
 }
 
-function InfoFrame({
+export function InfoFrame({
   icon,
   title,
-  at,
+  when,
   toast,
+  asks = false,
   onClose,
   children,
 }: {
   icon: IconName;
   title: string;
-  at: string;
+  when: string;
   toast: boolean;
+  /** It waits for somebody to act, so it looks and is announced like a Warning. */
+  asks?: boolean;
   onClose?: () => void;
   children: ReactNode;
 }) {
   return (
     <div
+      role={asks ? 'alert' : undefined}
+      aria-label={asks ? title : undefined}
       className={cn(
         'pl-1',
         toast &&
           'overflow-hidden rounded-[13px] border border-l-4 border-border border-l-primary bg-card pl-0 shadow-[var(--shadow-toast)]',
+        asks && 'border-l-[var(--alert-warning)]',
       )}
     >
       <div className="flex items-start gap-2.5 px-3 pt-3">
-        <span className="grid size-[30px] flex-none place-items-center rounded-lg bg-accent-tint text-primary">
+        <span
+          className={cn(
+            'grid size-[30px] flex-none place-items-center rounded-lg',
+            asks
+              ? 'bg-[var(--alert-warning-soft)] text-[var(--alert-warning-icon)]'
+              : 'bg-accent-tint text-primary',
+          )}
+        >
           <Icon name={icon} size={16} />
         </span>
         <div className="min-w-0 flex-1">
           <div className="text-sm font-bold leading-tight text-foreground">{title}</div>
-          <div className="mt-0.5 text-[11.5px] text-muted-foreground">{businessClock(at)}</div>
+          <div className="mt-0.5 text-[11.5px] text-muted-foreground">{when}</div>
         </div>
         {onClose && (
           <button

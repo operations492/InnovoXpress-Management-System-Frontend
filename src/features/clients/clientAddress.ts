@@ -28,6 +28,8 @@ export function formFromClient(c: Client | null): ClientFormValues {
     lat: a?.lat ?? null,
     lng: a?.lng ?? null,
     instructions: a?.instructions ?? '',
+    billByHours: c.billByHours ?? false,
+    shiftHourlyRate: c.shiftHourlyRate?.toFixed(2) ?? '',
   };
 }
 

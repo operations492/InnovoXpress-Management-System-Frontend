@@ -188,6 +188,9 @@ export interface ClientRecordDto {
   email: string | null;
   /** Extra invoice recipients, filled into Cc when an invoice is sent. */
   ccEmails: string[];
+  /** Pays for a driver's hours: the customer can be picked for a shift. */
+  billByHours: boolean;
+  shiftHourlyRate: number | null;
   address: ClientAddressDto | null;
   /** Orders referencing it. Zero means Delete is allowed; otherwise deactivate. */
   usageCount: number;
@@ -213,6 +216,8 @@ export interface CreateClientPayload {
   code: string;
   email?: string | null;
   ccEmails?: string[];
+  billByHours?: boolean;
+  shiftHourlyRate?: number | null;
   address?: ClientAddressInput | null;
 }
 
@@ -223,6 +228,8 @@ export interface UpdateClientPayload {
   active?: boolean;
   email?: string | null;
   ccEmails?: string[];
+  billByHours?: boolean;
+  shiftHourlyRate?: number | null;
   address?: ClientAddressInput | null;
 }
 
@@ -1455,6 +1462,25 @@ export const api = {
       `/api/invoices/${invoiceId}/lines/${lineId}/service-options`,
     ),
 
+  /** Ended driver shifts of a customer that no invoice has yet. Days are YYYY-MM-DD. */
+  shiftCandidates: (params: { clientId: string; from?: string; to?: string }) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, v);
+    return get<{ billByHours: boolean; hourlyRate: number | null; data: ShiftCandidateDto[] }>(
+      `/api/invoices/shift-candidates?${qs.toString()}`,
+    );
+  },
+  addInvoiceShifts: (id: string, shiftIds: string[]) =>
+    post<InvoiceDetailDto>(`/api/invoices/${id}/shift-lines`, { shiftIds }),
+  /** `reason` may only be left out when a missing rate is filled in. */
+  editInvoiceShift: (
+    id: string,
+    lineId: string,
+    body: { billedSeconds?: number; hourlyRate?: number; reason?: string },
+  ) => patch<InvoiceDetailDto>(`/api/invoices/${id}/shift-lines/${lineId}`, body),
+  removeInvoiceShift: (id: string, lineId: string) =>
+    del<InvoiceDetailDto>(`/api/invoices/${id}/shift-lines/${lineId}`),
+
   invoicePdf: (id: string) => getBlob(`/api/invoices/${id}/invoice.pdf`),
 
   /**
@@ -1824,6 +1850,68 @@ export const api = {
    * "no location yet" signal, not an error.
    */
   driverLatest: () => get<{ data: DriverLatestDto[] }>('/api/drivers/locations/latest'),
+
+  /* ------------------------------------------------------ customer shifts */
+  /** Everything open now, for every screen that shows it. Also what drivers did lately. */
+  shiftsLive: async () => (await get<{ data: ShiftsLiveDto }>('/api/customer-shifts/live')).data,
+  shiftHistory: (params: ShiftHistoryParams = {}) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v) qs.set(k, String(v));
+    const s = qs.toString();
+    return get<{ data: ShiftDto[]; nextCursor: string | null }>(
+      `/api/customer-shifts${s ? `?${s}` : ''}`,
+    );
+  },
+  getShift: async (id: string) =>
+    (await get<{ data: ShiftDetailDto }>(`/api/customer-shifts/${id}`)).data,
+  /** Customers billed by the hour. */
+  shiftCustomers: async () =>
+    (await get<{ data: Array<{ id: string; name: string }> }>('/api/customer-shifts/customers')).data,
+
+  askForShift: (body: {
+    clientId: string;
+    driverId: string;
+    plannedStartAt?: string;
+    note?: string;
+  }) => post<ShiftAnswer>('/api/customer-shifts/ask', body),
+  /** Without `endedAt` the shift is running now. */
+  addShiftByHand: (body: {
+    clientId: string;
+    driverId: string;
+    startedAt: string;
+    endedAt?: string;
+    breakSeconds?: number;
+    reason: string;
+  }) => post<ShiftAnswer>('/api/customer-shifts/manual', body),
+  approveShift: (id: string) => post<ShiftAnswer>(`/api/customer-shifts/${id}/approve`),
+  refuseShift: (id: string, reason: string) =>
+    post<ShiftAnswer>(`/api/customer-shifts/${id}/refuse`, { reason }),
+  /** The reason is required once the shift was started. */
+  cancelShift: (id: string, reason?: string) =>
+    post<ShiftAnswer>(`/api/customer-shifts/${id}/cancel`, reason ? { reason } : {}),
+  remindShift: (id: string) => post<ShiftAnswer>(`/api/customer-shifts/${id}/remind`),
+  /** `at` left out means now. */
+  startShift: (id: string, body: { at?: string; reason: string }) =>
+    post<ShiftAnswer>(`/api/customer-shifts/${id}/start`, body),
+  endShift: (
+    id: string,
+    body: { at?: string; breakSeconds?: number; reason: string; version: number },
+  ) =>
+    post<ShiftAnswer>(`/api/customer-shifts/${id}/end`, body),
+  correctShift: (
+    id: string,
+    body: {
+      startedAt?: string;
+      endedAt?: string;
+      breakSeconds?: number;
+      reason: string;
+      version: number;
+    },
+  ) => post<ShiftAnswer>(`/api/customer-shifts/${id}/correct`, body),
+  reopenShift: (id: string, reason: string) =>
+    post<ShiftAnswer>(`/api/customer-shifts/${id}/reopen`, { reason }),
+  resolveShiftIssue: (id: string, body: { resolution?: string; version: number }) =>
+    post<ShiftAnswer>(`/api/customer-shifts/${id}/resolve-issue`, body),
 
   /** Every card of the dashboard in one answer. */
   dashboard: () => get<DashboardDto>('/api/dashboard'),
@@ -2465,6 +2553,8 @@ export interface InvoiceDto {
   baseTotal: number;
   serviceTotal: number;
   levyTotal: number;
+  /** Driver shifts billed by the hour, before tax. */
+  shiftTotal: number;
   taxTotal: number;
   /** The amount payable: after tax and after the invoice discount. */
   grandTotal: number;
@@ -2479,6 +2569,7 @@ export interface InvoiceDto {
   approvedBy: { id: string; email: string } | null;
   approvedAt: string | null;
   consignmentCount: number;
+  shiftCount: number;
   /** Quoted prices changed from the rate card with a reason (hand edits not counted). */
   priceChangeCount: number;
 }
@@ -2493,8 +2584,56 @@ export interface InvoiceSendDto {
   sentBy: string;
 }
 
+/** What an admin checks before billing a shift: who allowed it, and was anything wrong. */
+interface ShiftBackgroundDto {
+  origin: ShiftOriginDto;
+  approvedBy: string | null;
+  /** What the phone said. Differs from the used times after a correction. */
+  startTappedAt: string | null;
+  endTappedAt: string | null;
+  correction: { at: string; by: string | null; reason: string | null } | null;
+  issue: {
+    at: string;
+    from: 'DRIVER' | 'SYSTEM' | null;
+    text: string | null;
+    resolvedAt: string | null;
+    resolvedBy: string | null;
+    resolution: string | null;
+  } | null;
+}
+
+interface ShiftHoursDto {
+  driver: { id: string; name: string };
+  startedAt: string;
+  endedAt: string;
+  startPoint: { lat: number; lng: number } | null;
+  endPoint: { lat: number; lng: number } | null;
+  workedSeconds: number;
+  breakSeconds: number;
+  billedSeconds: number;
+  amount: number;
+}
+
+/** An ended shift that no invoice has yet. */
+export interface ShiftCandidateDto extends ShiftBackgroundDto, ShiftHoursDto {
+  id: string;
+}
+
+export interface InvoiceShiftLineDto extends ShiftBackgroundDto, ShiftHoursDto {
+  id: string;
+  shiftId: string;
+  /** Null until somebody types it; the invoice cannot be approved before. */
+  hourlyRate: number | null;
+  taxPct: number;
+  taxAmount: number;
+  grandTotal: number;
+  /** The billed hours or the rate were changed by hand. */
+  edit: { at: string; by: string | null; reason: string | null } | null;
+}
+
 export interface InvoiceDetailDto extends InvoiceDto {
   lines: InvoiceLineDto[];
+  shiftLines: InvoiceShiftLineDto[];
   /** Every send, newest first. Empty until the invoice has been emailed. */
   sends: InvoiceSendDto[];
   /** One entry per distinct levy rate, which is how the PDF prints them. */
@@ -3247,4 +3386,165 @@ export interface SavedQuotesParams extends ReportRange {
   match?: 'MATCHED' | 'NO_MATCH';
   allVersions?: boolean;
   page?: number;
+}
+
+/* ---------------------------------------------------------- customer shifts
+   A driver works a whole shift at a customer who pays for the hours. Times are exact to
+   the second. Nothing here carries a rate or an amount: operators read these. */
+
+export type ShiftOriginDto = 'DISPATCH' | 'DRIVER' | 'MANUAL';
+
+export type ShiftStatusDto =
+  | 'ASKED'
+  | 'WAITING'
+  | 'READY'
+  | 'RUNNING'
+  | 'ENDED'
+  | 'DECLINED'
+  | 'REFUSED'
+  | 'CANCELLED'
+  | 'EXPIRED';
+
+export interface ShiftPointDto {
+  lat: number;
+  lng: number;
+  accuracyM: number | null;
+  /** When the phone measured it. */
+  fixAt: string | null;
+}
+
+export interface ShiftDto {
+  id: string;
+  status: ShiftStatusDto;
+  origin: ShiftOriginDto;
+  client: { id: string; name: string };
+  driver: {
+    id: string;
+    name: string;
+    mobile: string | null;
+    /** The app login, which a chat is opened with. Null: no login. */
+    userId: string | null;
+    active: boolean;
+    /** Signed in on the phone ("On shift" on the Drivers page). Not this shift. */
+    onDuty: boolean;
+  };
+  plannedStartAt: string | null;
+  expiresAt: string | null;
+  note: string | null;
+  requestedAt: string;
+  requestedBy: string;
+  approvedAt: string | null;
+  approvedBy: string | null;
+  readyAt: string | null;
+  /** The times that are billed. */
+  startedAt: string | null;
+  endedAt: string | null;
+  /** What the phone said; a correction never changes it. */
+  startTappedAt: string | null;
+  endTappedAt: string | null;
+  startedBy: 'DRIVER' | 'DISPATCH' | null;
+  startedByName: string | null;
+  endedBy: 'DRIVER' | 'DISPATCH' | null;
+  endedByName: string | null;
+  startPoint: ShiftPointDto | null;
+  endPoint: ShiftPointDto | null;
+  breakSeconds: number;
+  workedSeconds: number | null;
+  /** Worked less the break. */
+  paidSeconds: number | null;
+  correction: { at: string; by: string | null; reason: string | null } | null;
+  closedAt: string | null;
+  closedBy: string | null;
+  closeReason: string | null;
+  /** Only while it is open. */
+  issue: { at: string; from: 'DRIVER' | 'SYSTEM' | null; text: string | null } | null;
+  remindedAt: string | null;
+  /** Sent back with what was typed while looking at this state: somebody may have changed it since. */
+  version: number;
+  onInvoice: boolean;
+  /** Orders the driver still has to do. Only on the live list. */
+  openOrders?: number;
+}
+
+export type ShiftEventKindDto =
+  | 'ASKED'
+  | 'REQUESTED'
+  | 'ADDED'
+  | 'ACCEPTED'
+  | 'DECLINED'
+  | 'APPROVED'
+  | 'REFUSED'
+  | 'WITHDRAWN'
+  | 'CANCELLED'
+  | 'EXPIRED'
+  | 'REMINDED'
+  | 'STARTED'
+  | 'ENDED'
+  | 'CORRECTED'
+  | 'REOPENED'
+  | 'LATE_TAP'
+  | 'REPORTED'
+  | 'RESOLVED'
+  | 'BILLED'
+  | 'BILL_CHANGED'
+  | 'UNBILLED';
+
+export interface ShiftEventDto {
+  id: string;
+  at: string;
+  kind: ShiftEventKindDto;
+  by: string;
+  role: string;
+  reason: string | null;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+}
+
+export interface ShiftDetailDto extends ShiftDto {
+  events: ShiftEventDto[];
+  /** Admins only. */
+  invoice?: { id: string; number: string } | null;
+}
+
+/** Something a driver did in the last minutes. */
+export interface ShiftUpdateDto {
+  id: string;
+  shiftId: string;
+  at: string;
+  kind: ShiftEventKindDto;
+  reason: string | null;
+  client: string;
+  driver: string;
+  startedAt: string | null;
+  endedAt: string | null;
+  breakSeconds: number;
+}
+
+export interface ShiftsLiveDto {
+  /** The server's clock, so a running time does not depend on this computer's. */
+  now: string;
+  shifts: ShiftDto[];
+  updates: ShiftUpdateDto[];
+  /** Ended shifts that are on no invoice yet. */
+  toBill: number;
+}
+
+export interface ShiftAnswer {
+  data: ShiftDto;
+  /** `alreadyDone`: somebody pressed twice; nothing was changed. */
+  outcome: 'done' | 'alreadyDone' | 'keptAsHistory';
+}
+
+export interface ShiftHistoryParams {
+  /** `closed`: declined, refused, cancelled or expired. */
+  state?: 'ended' | 'closed';
+  billed?: 'yes' | 'no';
+  clientId?: string;
+  driverId?: string;
+  /** Business days, YYYY-MM-DD. */
+  from?: string;
+  to?: string;
+  q?: string;
+  cursor?: string;
+  limit?: number;
 }

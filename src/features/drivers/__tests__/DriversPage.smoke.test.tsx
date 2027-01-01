@@ -2,6 +2,7 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '@/app/providers';
+import { clockSeconds } from '@/domain/shifts';
 import { DriversPage } from '@/features/drivers/DriversPage';
 import { queryClient } from '@/lib/queryClient';
 
@@ -102,5 +103,49 @@ describe('DriversPage', () => {
     await user.click(screen.getByRole('button', { name: 'More for Bilal Ahmed' }));
     expect(screen.getByRole('button', { name: 'Deactivate' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /remove|delete/i })).not.toBeInTheDocument();
+  });
+
+  it('marks who has a customer shift open, and leaves the Shift column to their sign-in', async () => {
+    const startedAt = new Date().toISOString();
+    const shift = (driverId: string, over: object) => ({
+      id: `s-${driverId}`,
+      client: { id: 'dyn', name: 'Dynacare' },
+      driver: { id: driverId, name: driverId, active: true },
+      startedAt: null,
+      plannedStartAt: null,
+      issue: null,
+      ...over,
+    });
+    const shifts = [
+      shift('d1', { status: 'RUNNING', startedAt }),
+      shift('d2', { status: 'READY', plannedStartAt: '2027-01-05T14:00:00.000Z' }),
+      // Over, and only still listed for its problem.
+      shift('d3', { status: 'ENDED', startedAt, issue: { at: startedAt, from: 'DRIVER', text: 'x' } }),
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const { pathname } = new URL(String(input), 'http://x');
+        if (pathname === '/api/auth/me') {
+          const me = { id: 'u1', email: 'op@test.local', name: 'Op', role: 'operator' };
+          return json({ user: { ...me, active: true, driver: null } });
+        }
+        if (pathname === '/api/customer-shifts/live') {
+          return json({ data: { now: startedAt, shifts, updates: [], toBill: 0 } });
+        }
+        const roster = [driver('d1', 'Ali'), driver('d2', 'Bo'), driver('d3', 'Cy')];
+        return json(pathname === '/api/drivers' ? { data: roster } : { data: [], meta: {} });
+      }),
+    );
+    openPage();
+
+    const tag = await screen.findByText('Dynacare shift');
+    expect(tag).toHaveAttribute('title', `Started at ${clockSeconds(startedAt)}`);
+    expect(screen.getByText('Dynacare shift, not started')).toHaveAttribute(
+      'title',
+      'Ready to start. Agreed start: Jan 5, 9:00 AM',
+    );
+    expect(names()).toEqual(['Ali', 'Bo', 'Cy']);
+    expect(screen.getAllByText('Off shift', { selector: 'td *' })).toHaveLength(3);
   });
 });

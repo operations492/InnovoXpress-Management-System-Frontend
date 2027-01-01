@@ -14,9 +14,12 @@ import { supabase } from './supabase';
 export const ALERTS_TOPIC = 'ops:alerts';
 /** Distinct from every chat and dispatch event name (the test stub routes by event name). */
 export const ALERTS_EVENT = 'alerts.changed';
+/** Customer shifts ride the same topic: the same people may hear them, over one channel. */
+export const SHIFTS_EVENT = 'shifts.changed';
 
 interface AlertsHandlers {
   onChange: () => void;
+  onShiftChange: () => void;
   /** Fires on the first join and on every reconnect — reconcile here. */
   onSubscribed: () => void;
 }
@@ -40,6 +43,7 @@ export function subscribeToAlerts(handlers: AlertsHandlers): () => void {
         const change = (envelope as { payload?: { id?: string } }).payload;
         if (change?.id) handlers.onChange();
       })
+      .on('broadcast', { event: SHIFTS_EVENT }, () => handlers.onShiftChange())
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') handlers.onSubscribed();
       });

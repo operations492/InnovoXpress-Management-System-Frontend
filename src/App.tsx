@@ -6,6 +6,7 @@ import { TasksPage } from '@/features/tasks/TasksPage';
 import { UsersPage } from '@/features/users/UsersPage';
 import { ClientsPage } from '@/features/clients/ClientsPage';
 import { DriversPage } from '@/features/drivers/DriversPage';
+import { ShiftsPage } from '@/features/shifts/ShiftsPage';
 import { ChatPage } from '@/features/chat/ChatPage';
 import { MapPage } from '@/features/map/MapPage';
 import { AdditionalServicesPage } from '@/features/finance/AdditionalServicesPage';
@@ -28,6 +29,7 @@ export default function App() {
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/tasks" element={<TasksPage />} />
         <Route path="/drivers" element={<DriversPage />} />
+        <Route path="/shifts" element={<ShiftsPage />} />
         <Route path="/chat" element={<ChatPage />} />
         <Route path="/map" element={<MapPage />} />
         {/* Old bookmark: Clients moved under Finance. */}
