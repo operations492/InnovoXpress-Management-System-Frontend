@@ -32,6 +32,10 @@ Supabase Auth issues tokens; this app never mints one and the API only verifies.
 - Role and `active` come from **`GET /api/auth/me`**, not the token. Supabase's own `role` claim is always
   `authenticated` — it is the Postgres role for RLS, not ours.
 
+- **`/profile`, My profile** (user menu; `features/profile/ProfilePage.tsx`; every role): your own name, sign-in email
+  and password. Save through **`updateOwn` of `useAuth()`**, not `api.updateOwn`: Supabase ends every session when a
+  password changes, so it signs in again with the new one and refreshes the name everywhere. A wrong current password is a 422.
+
 > **Never reintroduce `VITE_DEV_EMAIL` / `VITE_DEV_PASSWORD`.** Vite inlines `VITE_*` into the public
 > bundle; that put the admin password in shipped JavaScript. Only `VITE_API_URL`,
 > `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` belong in `.env`, and all three are public by
@@ -48,7 +52,7 @@ src/
   store/                   server state (TasksProvider, AlertsProvider, DispatchRealtimeProvider, …) — Query lives here
   domain/                  FRAMEWORK-FREE: types, status machine, mappers, trail cleaning
   lib/                     api.ts, supabase.ts, queryClient.ts, geocode.ts, singleFlight.ts, dashboardCache.ts, the realtime subscriptions
-  features/                dashboard · tasks (+ import) · opsLog · quotes · clients · drivers · shifts · users · auth · chat · map · finance
+  features/                dashboard · tasks (+ import) · opsLog · quotes · clients · drivers · shifts · users · profile · auth · chat · map · finance
   components/alerts/       the bell and Alert Centre, alert cards, pop-ups
   components/ThemeSwitch   System / Light / Dark, in the user menu and on the sign-in page (`lib/theme.ts`)
   components/map/          MapCanvas · FitBounds · InvalidateOnResize · RectangleSelect · markers
