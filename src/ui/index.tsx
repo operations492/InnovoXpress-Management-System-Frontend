@@ -279,7 +279,12 @@ export function Avatar({ name, size = 32, src, style }: AvatarProps) {
   return (
     <ShAvatar style={{ width: size, height: size, ...style }}>
       {src ? <AvatarImage src={src} alt={name ?? ''} /> : null}
-      <AvatarFallback className="bg-accent-tint text-xs font-semibold text-primary">{initials(name)}</AvatarFallback>
+      <AvatarFallback
+        className="bg-accent-tint text-xs font-semibold text-primary"
+        style={size >= 64 ? { fontSize: size / 3 } : undefined}
+      >
+        {initials(name)}
+      </AvatarFallback>
     </ShAvatar>
   );
 }

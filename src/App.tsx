@@ -9,6 +9,7 @@ import { DriversPage } from '@/features/drivers/DriversPage';
 import { ShiftsPage } from '@/features/shifts/ShiftsPage';
 import { ChatPage } from '@/features/chat/ChatPage';
 import { MapPage } from '@/features/map/MapPage';
+import { ProfilePage } from '@/features/profile/ProfilePage';
 import { AdditionalServicesPage } from '@/features/finance/AdditionalServicesPage';
 import { FreightItemsPage } from '@/features/finance/FreightItemsPage';
 import { ServiceLevelsPage } from '@/features/finance/ServiceLevelsPage';
@@ -32,6 +33,7 @@ export default function App() {
         <Route path="/shifts" element={<ShiftsPage />} />
         <Route path="/chat" element={<ChatPage />} />
         <Route path="/map" element={<MapPage />} />
+        <Route path="/profile" element={<ProfilePage />} />
         {/* Old bookmark: Clients moved under Finance. */}
         <Route path="/clients" element={<Navigate to="/finance/clients" replace />} />
         {/* Finance (Clients included) and Users are admin-only; the backend enforces it. */}

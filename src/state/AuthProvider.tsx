@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
 import { forgetDashboard } from '@/lib/dashboardCache';
 import { api } from '@/lib/api';
-import type { MeDto } from '@/lib/api';
+import type { MeDto, UpdateOwnPayload } from '@/lib/api';
 import { LoginPage } from '@/features/auth/LoginPage';
 import { setBusinessTimeZone } from '@/domain/businessTime';
 import { setLabelsUseExternalId } from '@/domain/format';
@@ -37,6 +37,8 @@ export type SignInResult =
 interface AuthValue {
   user: MeDto;
   signOut: () => Promise<void>;
+  /** Save your own name, email or password. Throws the ApiError when the server refuses. */
+  updateOwn: (changes: UpdateOwnPayload) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthValue | null>(null);
@@ -137,7 +139,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     forgetDashboard();
   }, [qc]);
 
-  const value = useMemo(() => (user ? { user, signOut } : null), [user, signOut]);
+  const updateOwn = useCallback(
+    async (changes: UpdateOwnPayload) => {
+      const { user: saved } = await api.updateOwn(changes);
+      if (changes.newPassword) {
+        // Supabase has just ended every session of this account, this one too. Without a
+        // new one the person would be thrown out when the current token runs out.
+        await supabase.auth.signInWithPassword({ email: saved.email, password: changes.newPassword });
+      }
+      setUser((me) => me && { ...me, name: saved.name, email: saved.email });
+      void qc.invalidateQueries({ queryKey: ['users'] });
+    },
+    [qc],
+  );
+
+  const value = useMemo(
+    () => (user ? { user, signOut, updateOwn } : null),
+    [user, signOut, updateOwn],
+  );
 
   // Blank rather than a spinner: reading a cached session is near-instant, and
   // flashing a login screen at an already-signed-in user looks broken.

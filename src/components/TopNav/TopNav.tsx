@@ -221,6 +221,14 @@ export function TopNav() {
             </span>
           </DropdownMenuLabel>
           <DropdownMenuSeparator />
+          <DropdownMenuItem
+            onSelect={() => navigate('/profile')}
+            className={cn(pathname === '/profile' && 'font-semibold text-primary')}
+          >
+            <Icon name="user" size={15} />
+            My profile
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
           <ThemeMenuItems />
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => void signOut()}>

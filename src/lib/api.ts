@@ -375,6 +375,14 @@ export interface UpdateUserPayload {
   active?: boolean;
 }
 
+/** Your own account. A new email or password needs the current password. */
+export interface UpdateOwnPayload {
+  name?: string;
+  email?: string;
+  newPassword?: string;
+  currentPassword?: string;
+}
+
 /** A stored proof file. `url` is a SHORT-LIVED signed link — see expiresInSeconds. */
 export interface PodFileDto {
   mime: string;
@@ -1756,6 +1764,9 @@ export const api = {
    * `labelsUseExternalId` whether a label's barcode holds the External ID.
    */
   me: () => get<{ user: MeDto; timeZone?: string; labelsUseExternalId?: boolean }>('/api/auth/me'),
+
+  /** The signed-in person's own name, email or password. Use `updateOwn` of useAuth(), which keeps the session. */
+  updateOwn: (payload: UpdateOwnPayload) => patch<{ user: UserDto }>('/api/users/me', payload),
 
   /* ---------------------------------------------------------------- users */
   // Every one of these is admin-only server-side. An operator gets a 403 even

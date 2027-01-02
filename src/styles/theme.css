@@ -175,6 +175,12 @@
   --paper: #FFFFFF;
   --paper-check: #F4F4F7;
   --chart-area: 0.1;
+
+  /* The banner of My profile: the logo's navy and orange, and the accent */
+  --livery-navy: #040F4F;
+  --livery-blue: #1E2A86;
+  --livery-orange: #F39F1B;
+  --livery-accent: #4B3FCF;
   --text-faint: #F5F5FB; /* the class text-muted, as it has always been drawn */
 }
 
@@ -341,6 +347,11 @@
     --chart-created: #a59cff;
     --chart-completed: #5fd99a;
     --chart-area: 0.2;
+
+    --livery-navy: #0c1650;
+    --livery-blue: #28337f;
+    --livery-orange: #f39f1b;
+    --livery-accent: #4b3fcf;
 
     scrollbar-color: #6b747d transparent;
   }
